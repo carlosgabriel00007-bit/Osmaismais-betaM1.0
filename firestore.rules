@@ -396,11 +396,56 @@ service cloud.firestore {
         data.actorUid is string && isValidId(data.actorUid) &&
         data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 50 &&
         data.actorAvatarUrl is string && data.actorAvatarUrl.size() <= 350000 &&
-        data.type in ['visit', 'water_help', 'theft'] &&
+        data.type in ['visit', 'water_help', 'theft', 'gift', 'compliment'] &&
         data.coinsDelta is int && data.coinsDelta >= 0 && data.coinsDelta <= 100 &&
         data.plotIndex is int && data.plotIndex >= -1 && data.plotIndex <= 15 &&
         data.cropName is string && data.cropName.size() <= 40 &&
         data.applied is bool &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidFarmPresence(data, farmHostUid, userId) {
+      return data.keys().hasAll([
+          'uid', 'farmHostUid', 'username', 'displayName', 'avatarUrl',
+          'x', 'y', 'facing', 'moving', 'emote', 'emoteAtMs',
+          'lastMessage', 'lastMessageAtMs', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'farmHostUid', 'username', 'displayName', 'avatarUrl',
+          'x', 'y', 'facing', 'moving', 'emote', 'emoteAtMs',
+          'lastMessage', 'lastMessageAtMs', 'updatedAt'
+        ]) &&
+        data.uid is string && data.uid == userId && isValidId(data.uid) &&
+        data.farmHostUid is string && data.farmHostUid == farmHostUid && isValidId(data.farmHostUid) &&
+        data.username is string && data.username.size() >= 3 && data.username.size() <= 24 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 50 &&
+        data.avatarUrl is string && data.avatarUrl.size() <= 350000 &&
+        data.x is int && data.x >= 0 && data.x <= 700 &&
+        data.y is int && data.y >= 0 && data.y <= 450 &&
+        data.facing in ['left', 'right'] &&
+        data.moving is bool &&
+        data.emote is string && data.emote.size() <= 20 &&
+        data.emoteAtMs is int && data.emoteAtMs >= 0 &&
+        data.lastMessage is string && data.lastMessage.size() <= 120 &&
+        data.lastMessageAtMs is int && data.lastMessageAtMs >= 0 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidFarmChatMessage(data, farmHostUid) {
+      return data.keys().hasAll([
+          'farmHostUid', 'senderUid', 'senderName', 'senderAvatarUrl',
+          'text', 'kind', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'farmHostUid', 'senderUid', 'senderName', 'senderAvatarUrl',
+          'text', 'kind', 'createdAt'
+        ]) &&
+        data.farmHostUid is string && data.farmHostUid == farmHostUid && isValidId(data.farmHostUid) &&
+        data.senderUid is string && isValidId(data.senderUid) &&
+        data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 50 &&
+        data.senderAvatarUrl is string && data.senderAvatarUrl.size() <= 350000 &&
+        data.text is string && data.text.size() >= 1 && data.text.size() <= 240 &&
+        data.kind in ['chat', 'emote', 'action'] &&
         data.createdAt is timestamp;
     }
 
@@ -831,6 +876,38 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time;
       allow delete: if isValidId(userId) && (isAdmin() || (isMemberAuth() && isOwner(userId)));
+
+      match /presence/{visitorUid} {
+        allow get: if isValidId(userId) && isValidId(visitorUid) && isMemberAuth();
+        allow list: if isMemberAuth() && resource.data.farmHostUid == userId;
+        allow create: if isValidId(userId) && isValidId(visitorUid) && isActiveMember() &&
+          isOwner(visitorUid) &&
+          exists(/databases/$(database)/documents/farm_profiles/$(userId)) &&
+          isValidFarmPresence(incoming(), userId, visitorUid) &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(visitorUid) && isActiveMember() &&
+          isOwner(visitorUid) &&
+          exists(/databases/$(database)/documents/farm_profiles/$(userId)) &&
+          isValidFarmPresence(incoming(), userId, visitorUid) &&
+          incoming().uid == existing().uid &&
+          incoming().farmHostUid == existing().farmHostUid &&
+          incoming().updatedAt == request.time;
+        allow delete: if isValidId(userId) && isValidId(visitorUid) && isMemberAuth() &&
+          (isOwner(visitorUid) || isOwner(userId) || isAdmin());
+      }
+
+      match /chat/{messageId} {
+        allow get: if isValidId(userId) && isValidId(messageId) && isMemberAuth();
+        allow list: if isMemberAuth() && resource.data.farmHostUid == userId;
+        allow create: if isValidId(userId) && isValidId(messageId) && isActiveMember() &&
+          exists(/databases/$(database)/documents/farm_profiles/$(userId)) &&
+          isValidFarmChatMessage(incoming(), userId) &&
+          incoming().senderUid == request.auth.uid &&
+          incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(messageId) && isMemberAuth() &&
+          (existing().senderUid == request.auth.uid || isOwner(userId) || isAdmin());
+      }
     }
 
     match /farm_alliances/{allianceId} {

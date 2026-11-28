@@ -305,7 +305,7 @@
         "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
         "actorName": { "type": "string", "minLength": 1, "maxLength": 50 },
         "actorAvatarUrl": { "type": "string", "maxLength": 350000 },
-        "type": { "type": "string", "enum": ["visit", "water_help", "theft"] },
+        "type": { "type": "string", "enum": ["visit", "water_help", "theft", "gift", "compliment"] },
         "coinsDelta": { "type": "integer" },
         "plotIndex": { "type": "integer" },
         "cropName": { "type": "string", "maxLength": 40 },
@@ -313,6 +313,43 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["targetUid", "actorUid", "actorName", "actorAvatarUrl", "type", "coinsDelta", "plotIndex", "cropName", "applied", "createdAt"]
+    },
+    "FarmPresence": {
+      "title": "FarmPresence",
+      "description": "Real-time player avatar position, emote, and speech bubble on a farm.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "farmHostUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "username": { "type": "string", "minLength": 3, "maxLength": 24 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "avatarUrl": { "type": "string", "maxLength": 350000 },
+        "x": { "type": "integer" },
+        "y": { "type": "integer" },
+        "facing": { "type": "string", "enum": ["left", "right"] },
+        "moving": { "type": "boolean" },
+        "emote": { "type": "string", "maxLength": 20 },
+        "emoteAtMs": { "type": "integer" },
+        "lastMessage": { "type": "string", "maxLength": 120 },
+        "lastMessageAtMs": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "farmHostUid", "username", "displayName", "avatarUrl", "x", "y", "facing", "moving", "emote", "emoteAtMs", "lastMessage", "lastMessageAtMs", "updatedAt"]
+    },
+    "FarmChatMessage": {
+      "title": "FarmChatMessage",
+      "description": "Live chat message or interaction inside a farm.",
+      "type": "object",
+      "properties": {
+        "farmHostUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "senderUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "senderAvatarUrl": { "type": "string", "maxLength": 350000 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "kind": { "type": "string", "enum": ["chat", "emote", "action"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["farmHostUid", "senderUid", "senderName", "senderAvatarUrl", "text", "kind", "createdAt"]
     }
   },
   "firestore": {
@@ -388,13 +425,21 @@
       "schema": { "$ref": "#/entities/FarmProfile" },
       "description": "Persistent MAIS MAIS FARM player progress."
     },
+    "/farm_profiles/{farmHostUid}/presence/{userId}": {
+      "schema": { "$ref": "#/entities/FarmPresence" },
+      "description": "Real-time presence of players currently visiting or tending a farm."
+    },
+    "/farm_profiles/{farmHostUid}/chat/{messageId}": {
+      "schema": { "$ref": "#/entities/FarmChatMessage" },
+      "description": "Live chat messages and social interactions on a farm."
+    },
     "/farm_alliances/{allianceId}": {
       "schema": { "$ref": "#/entities/FarmAlliance" },
       "description": "Mutual alliances between club farms."
     },
     "/farm_events/{eventId}": {
       "schema": { "$ref": "#/entities/FarmEvent" },
-      "description": "Visit, watering help, and theft events between farms."
+      "description": "Visit, watering help, theft, gift, and compliment events between farms."
     }
   }
 }

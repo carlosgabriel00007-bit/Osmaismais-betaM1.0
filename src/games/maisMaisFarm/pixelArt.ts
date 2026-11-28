@@ -4,6 +4,7 @@ import {
   CropId,
   FarmAnimal,
   FarmBuilding,
+  FarmEmoteType,
   FarmPlot,
   FloatingPopup,
   ToolType,
@@ -135,6 +136,25 @@ export interface FarmerRenderState {
   swingUntilMs: number;
   activeTool: ToolType;
   name: string;
+  emote?: FarmEmoteType;
+  emoteAtMs?: number;
+  lastMessage?: string;
+  lastMessageAtMs?: number;
+}
+
+export interface RemoteFarmerRenderState {
+  uid: string;
+  x: number;
+  y: number;
+  facing: 'left' | 'right';
+  moving: boolean;
+  actionTick: number;
+  name: string;
+  isHost: boolean;
+  emote: FarmEmoteType;
+  emoteAtMs: number;
+  lastMessage: string;
+  lastMessageAtMs: number;
 }
 
 export interface WorldRenderInput {
@@ -142,6 +162,8 @@ export interface WorldRenderInput {
   animals: FarmAnimal[];
   buildings: FarmBuilding[];
   farmer: FarmerRenderState;
+  remotePlayers: RemoteFarmerRenderState[];
+  selectedRemoteUid: string | null;
   selectedPlotIndex: number | null;
   selectedAnimalId: string | null;
   popups: FloatingPopup[];
@@ -823,6 +845,142 @@ function drawAnimalSprite(
   }
 }
 
+const VISITOR_SHIRT_PALETTES = [
+  { shirt: '#7C3AED', overalls: '#312E81', hat: '#F472B6', ribbon: '#FFFBEB' },
+  { shirt: '#0D9488', overalls: '#134E4A', hat: '#38BDF8', ribbon: '#0B1730' },
+  { shirt: '#EA580C', overalls: '#7C2D12', hat: '#FEF08A', ribbon: '#EF4444' },
+  { shirt: '#DB2777', overalls: '#831843', hat: '#E2E8F0', ribbon: '#0066FF' },
+];
+
+function getPaletteForUid(uid: string) {
+  let hash = 0;
+  for (let i = 0; i < uid.length; i++) {
+    hash = (hash * 31 + uid.charCodeAt(i)) >>> 0;
+  }
+  return VISITOR_SHIRT_PALETTES[hash % VISITOR_SHIRT_PALETTES.length];
+}
+
+function drawSpeechAndEmote(
+  ctx: CanvasRenderingContext2D,
+  fx: number,
+  fy: number,
+  name: string,
+  badgeText: string | null,
+  emote: FarmEmoteType | undefined,
+  emoteAtMs: number | undefined,
+  lastMessage: string | undefined,
+  lastMessageAtMs: number | undefined,
+  nowMs: number
+) {
+  // Nameplate below feet
+  const shortName = name.split(' ')[0].slice(0, 12);
+  const fullLabel = badgeText ? `${shortName} · ${badgeText}` : shortName;
+  ctx.font = 'bold 9px "Plus Jakarta Sans", sans-serif';
+  const nw = Math.min(92, ctx.measureText(fullLabel).width + 8);
+  const nx = Math.max(2, Math.min(WORLD_W - nw - 2, fx - nw / 2));
+  px(ctx, nx, fy + 16, nw, 11, 'rgba(11, 23, 48, 0.72)');
+  ctx.fillStyle = badgeText === 'Dono' ? '#FDE047' : '#FFFBEB';
+  ctx.textAlign = 'center';
+  ctx.fillText(fullLabel, nx + nw / 2, fy + 24);
+
+  // Active Speech Bubble (lasts 5 seconds)
+  const hasSpeech =
+    Boolean(lastMessage) && Boolean(lastMessageAtMs) && nowMs - (lastMessageAtMs || 0) < 5200;
+  if (hasSpeech && lastMessage) {
+    const trimmed = lastMessage.length > 26 ? `${lastMessage.slice(0, 25)}…` : lastMessage;
+    ctx.font = 'bold 9px "Plus Jakarta Sans", sans-serif';
+    const bw = Math.min(156, Math.max(36, ctx.measureText(trimmed).width + 12));
+    const bx = Math.max(4, Math.min(WORLD_W - bw - 4, fx - bw / 2));
+    const by = Math.max(4, fy - 42);
+    drawOutlinedRect(ctx, bx, by, bw, 15, '#FFFBEB', '#451A03');
+    px(ctx, fx - 2, by + 15, 4, 3, '#FFFBEB');
+    ctx.fillStyle = '#451A03';
+    ctx.textAlign = 'center';
+    ctx.fillText(trimmed, bx + bw / 2, by + 10);
+    return;
+  }
+
+  // Active Emote Icon (lasts 3.2 seconds)
+  if (emote && emoteAtMs && nowMs - emoteAtMs < 3200) {
+    const bob = Math.round(Math.sin(nowMs / 160) * 2);
+    const ey = fy - 42 + bob;
+    drawOutlinedRect(ctx, fx - 9, ey, 18, 14, '#FFFBEB', '#451A03');
+    px(ctx, fx - 2, ey + 14, 4, 2, '#FFFBEB');
+    const symbolMap: Record<Exclude<FarmEmoteType, ''>, string> = {
+      wave: '👋',
+      heart: '❤️',
+      star: '⭐',
+      clap: '👏',
+      gift: '🎁',
+      water: '💧',
+    };
+    ctx.font = '10px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(symbolMap[emote] || '✨', fx, ey + 11);
+  }
+}
+
+function drawRemoteFarmer(
+  ctx: CanvasRenderingContext2D,
+  remote: RemoteFarmerRenderState,
+  selected: boolean,
+  nowMs: number
+) {
+  const fx = Math.round(remote.x);
+  const fy = Math.round(remote.y);
+  const step = remote.moving ? Math.sin(remote.actionTick * 0.35) * 3 : 0;
+  const pal = remote.isHost
+    ? { shirt: '#DC2626', overalls: '#2563EB', hat: '#FACC15', ribbon: '#0066FF' }
+    : getPaletteForUid(remote.uid);
+
+  if (selected) {
+    ctx.strokeStyle = '#FEF08A';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(fx - 13, fy - 24, 26, 40);
+  }
+
+  // Ground shadow
+  px(ctx, fx - 9, fy + 12, 18, 5, 'rgba(11, 23, 48, 0.28)');
+
+  // Boots & Legs
+  px(ctx, fx - 5, fy + 5 + step, 4, 8, pal.overalls);
+  px(ctx, fx - 5, fy + 11 + step, 4, 3, '#451A03');
+  px(ctx, fx + 1, fy + 5 - step, 4, 8, pal.overalls);
+  px(ctx, fx + 1, fy + 11 - step, 4, 3, '#451A03');
+
+  // Shirt + Overalls
+  drawOutlinedRect(ctx, fx - 7, fy - 5, 14, 11, pal.overalls, '#1E293B');
+  px(ctx, fx - 6, fy - 5, 12, 4, pal.shirt);
+
+  // Arm
+  const armSide = remote.facing === 'right' ? 7 : -10;
+  px(ctx, fx + armSide, fy - 4, 3, 7, '#FDBA74');
+
+  // Head
+  drawOutlinedRect(ctx, fx - 6, fy - 16, 12, 11, '#FED7AA', '#451A03');
+  const eyeX = remote.facing === 'right' ? fx + 1 : fx - 4;
+  px(ctx, eyeX, fy - 12, 2, 2, '#0B1730');
+  px(ctx, eyeX + (remote.facing === 'right' ? -1 : 1), fy - 9, 2, 1, '#FB7185');
+
+  // Hat
+  drawOutlinedRect(ctx, fx - 9, fy - 18, 18, 3, pal.hat, '#451A03');
+  drawOutlinedRect(ctx, fx - 6, fy - 23, 12, 5, pal.hat, '#451A03');
+  px(ctx, fx - 6, fy - 19, 12, 2, pal.ribbon);
+
+  drawSpeechAndEmote(
+    ctx,
+    fx,
+    fy,
+    remote.name,
+    remote.isHost ? 'Dono' : 'Visita',
+    remote.emote,
+    remote.emoteAtMs,
+    remote.lastMessage,
+    remote.lastMessageAtMs,
+    nowMs
+  );
+}
+
 function drawFarmer(ctx: CanvasRenderingContext2D, farmer: FarmerRenderState, nowMs: number) {
   const fx = Math.round(farmer.x);
   const fy = Math.round(farmer.y);
@@ -866,6 +1024,19 @@ function drawFarmer(ctx: CanvasRenderingContext2D, farmer: FarmerRenderState, no
   drawOutlinedRect(ctx, fx - 9, fy - 18, 18, 3, '#FDE047', '#78350F');
   drawOutlinedRect(ctx, fx - 6, fy - 23, 12, 5, '#FACC15', '#78350F');
   px(ctx, fx - 6, fy - 19, 12, 2, '#0066FF');
+
+  drawSpeechAndEmote(
+    ctx,
+    fx,
+    fy,
+    farmer.name,
+    null,
+    farmer.emote,
+    farmer.emoteAtMs,
+    farmer.lastMessage,
+    farmer.lastMessageAtMs,
+    nowMs
+  );
 }
 
 function drawAmbientLife(ctx: CanvasRenderingContext2D, nowMs: number, phase: DayPhase) {
@@ -986,6 +1157,10 @@ export function renderFarmWorld(ctx: CanvasRenderingContext2D, input: WorldRende
       input.selectedAnimalId === animal.id,
       input.nowMs
     );
+  });
+
+  input.remotePlayers.forEach((remote) => {
+    drawRemoteFarmer(ctx, remote, input.selectedRemoteUid === remote.uid, input.nowMs);
   });
 
   drawFarmer(ctx, input.farmer, input.nowMs);

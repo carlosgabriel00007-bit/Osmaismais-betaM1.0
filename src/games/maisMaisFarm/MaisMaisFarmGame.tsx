@@ -9,19 +9,23 @@ import {
   Building2,
   Coins,
   Droplets,
+  Gift,
   Hammer,
   Handshake,
   Hand,
   LogOut,
   Mail,
   Maximize2,
+  MessageSquare,
   Minimize2,
   Moon,
   PawPrint,
+  Send,
   Shield,
   ShoppingBag,
   Sparkles,
   Sprout,
+  Star,
   Sun,
   Sunset,
   Swords,
@@ -45,6 +49,7 @@ import {
   getDayCycleInfo,
   getHotspotAt,
   getPlotRect,
+  RemoteFarmerRenderState,
   renderFarmWorld,
   WORLD_H,
   WORLD_W,
@@ -55,9 +60,11 @@ import {
   AnimalType,
   BuildingType,
   CropId,
+  FarmEmoteType,
   FloatingPopup,
   ToolType,
 } from './types';
+import { useFarmMultiplayer } from './useFarmMultiplayer';
 import { useFarmStore } from './useFarmStore';
 
 interface MaisMaisFarmGameProps {
@@ -108,6 +115,8 @@ export const MaisMaisFarmGame: React.FC<MaisMaisFarmGameProps> = ({
     claimMission,
     helpWaterFriendFarm,
     attemptTheftOnFarm,
+    sendGiftToPlayer,
+    sendComplimentToPlayer,
     sendAllianceRequest,
     acceptAlliance,
     removeAlliance,
@@ -130,11 +139,15 @@ export const MaisMaisFarmGame: React.FC<MaisMaisFarmGameProps> = ({
   const [activePanel, setActivePanel] = useState<ModalPanel>(null);
   const [visitingUid, setVisitingUid] = useState<string | null>(null);
   const [dialogueMsg, setDialogueMsg] = useState<string | null>(
-    'Dica: toque em qualquer canteiro, animal ou na Caixa de Vendas/Correio no pátio!'
+    'Dica: toque em qualquer canteiro, animal, amigo online ou na Caixa de Vendas!'
   );
 
   const [selectedPlotIndex, setSelectedPlotIndex] = useState<number | null>(0);
   const [selectedAnimalId, setSelectedAnimalId] = useState<string | null>(null);
+  const [selectedRemoteUid, setSelectedRemoteUid] = useState<string | null>(null);
+  const [chatOpen, setChatOpen] = useState<boolean>(false);
+  const [chatInput, setChatInput] = useState<string>('');
+  const [unreadChatCount, setUnreadChatCount] = useState<number>(0);
   const [nowTick, setNowTick] = useState<number>(() => Date.now());
 
   const farmerRef = useRef<FarmerRenderState>({
@@ -152,6 +165,9 @@ export const MaisMaisFarmGame: React.FC<MaisMaisFarmGameProps> = ({
   const dpadDirRef = useRef<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
   const popupsRef = useRef<FloatingPopup[]>([]);
   const particlesRef = useRef<FarmParticle[]>([]);
+  const remoteRenderMapRef = useRef<Map<string, RemoteFarmerRenderState>>(new Map());
+  const chatScrollRef = useRef<HTMLDivElement | null>(null);
+  const lastSeenChatCountRef = useRef<number>(0);
   const worldScaleRef = useRef<{ scale: number; offsetX: number; offsetY: number }>({
     scale: 1,
     offsetX: 0,
@@ -167,8 +183,59 @@ export const MaisMaisFarmGame: React.FC<MaisMaisFarmGameProps> = ({
     [visitingUid, clubFarms]
   );
   const activeFarm = visitingFarm || myFarm;
+  const activeFarmUid = activeFarm?.uid || null;
   const isVisiting = Boolean(visitingFarm && visitingFarm.uid !== currentUser.uid);
   const isAlliedWithVisited = Boolean(visitingFarm && activeAllyUids.includes(visitingFarm.uid));
+
+  const {
+    remotePlayers,
+    chatMessages,
+    localSpeech,
+    syncLocalMovement,
+    sendFarmChatMessage,
+    sendFarmEmote,
+  } = useFarmMultiplayer(currentUser, activeFarmUid, farmLoaded);
+
+  const remotePlayersRef = useRef(remotePlayers);
+  const localSpeechRef = useRef(localSpeech);
+  const syncMovementRef = useRef(syncLocalMovement);
+  useEffect(() => {
+    remotePlayersRef.current = remotePlayers;
+    localSpeechRef.current = localSpeech;
+    syncMovementRef.current = syncLocalMovement;
+  }, [remotePlayers, localSpeech, syncLocalMovement]);
+
+  useEffect(() => {
+    remoteRenderMapRef.current.clear();
+    setSelectedRemoteUid(null);
+    setUnreadChatCount(0);
+    lastSeenChatCountRef.current = 0;
+  }, [activeFarmUid]);
+
+  useEffect(() => {
+    if (chatOpen) {
+      setUnreadChatCount(0);
+      lastSeenChatCountRef.current = chatMessages.length;
+      if (chatScrollRef.current) {
+        chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight;
+      }
+      return;
+    }
+    if (chatMessages.length > lastSeenChatCountRef.current) {
+      const added = chatMessages.slice(lastSeenChatCountRef.current);
+      const foreignCount = added.filter((m) => m.senderUid !== currentUser.uid).length;
+      if (foreignCount > 0) {
+        setUnreadChatCount((prev) => prev + foreignCount);
+      }
+    }
+    lastSeenChatCountRef.current = chatMessages.length;
+  }, [chatMessages, chatOpen, currentUser.uid]);
+
+  useEffect(() => {
+    if (selectedRemoteUid && !remotePlayers.some((p) => p.uid === selectedRemoteUid)) {
+      setSelectedRemoteUid(null);
+    }
+  }, [remotePlayers, selectedRemoteUid]);
 
   const showToast = useCallback((msg: string) => {
     if (!msg) return;
@@ -440,6 +507,8 @@ export const MaisMaisFarmGame: React.FC<MaisMaisFarmGameProps> = ({
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
       if (e.key === 'Escape') {
         if (activePanel) setActivePanel(null);
+        else if (selectedRemoteUid) setSelectedRemoteUid(null);
+        else if (chatOpen) setChatOpen(false);
         return;
       }
       if (activePanel) return;
@@ -469,7 +538,7 @@ export const MaisMaisFarmGame: React.FC<MaisMaisFarmGameProps> = ({
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [activePanel, triggerFarmerAction, ownedSeeds]);
+  }, [activePanel, selectedRemoteUid, chatOpen, triggerFarmerAction, ownedSeeds]);
 
   // Main 60fps Canvas Render, Smooth Walk-To-Target & Particles Loop
   useEffect(() => {
@@ -571,6 +640,56 @@ export const MaisMaisFarmGame: React.FC<MaisMaisFarmGameProps> = ({
         }
 
         const nowMs = Date.now();
+        farmer.emote = localSpeechRef.current.emote;
+        farmer.emoteAtMs = localSpeechRef.current.emoteAtMs;
+        farmer.lastMessage = localSpeechRef.current.lastMessage;
+        farmer.lastMessageAtMs = localSpeechRef.current.lastMessageAtMs;
+        syncMovementRef.current(farmer.x, farmer.y, farmer.facing, farmer.moving);
+
+        // Smoothly interpolate online remote players
+        const rMap = remoteRenderMapRef.current;
+        const activeRemoteUids = new Set<string>();
+        const lerpAlpha = Math.min(1, dt * 10);
+        for (const rp of remotePlayersRef.current) {
+          activeRemoteUids.add(rp.uid);
+          const existing = rMap.get(rp.uid);
+          const isHost = rp.uid === activeFarm.uid;
+          if (!existing) {
+            rMap.set(rp.uid, {
+              uid: rp.uid,
+              x: rp.x,
+              y: rp.y,
+              facing: rp.facing,
+              moving: rp.moving,
+              actionTick: 0,
+              name: rp.displayName,
+              isHost,
+              emote: rp.emote || '',
+              emoteAtMs: rp.emoteAtMs || 0,
+              lastMessage: rp.lastMessage || '',
+              lastMessageAtMs: rp.lastMessageAtMs || 0,
+            });
+          } else {
+            const dxR = rp.x - existing.x;
+            const dyR = rp.y - existing.y;
+            const distR = Math.hypot(dxR, dyR);
+            existing.x += dxR * lerpAlpha;
+            existing.y += dyR * lerpAlpha;
+            existing.facing = rp.facing;
+            existing.moving = rp.moving || distR > 0.6;
+            if (existing.moving) existing.actionTick += 1;
+            existing.name = rp.displayName;
+            existing.isHost = isHost;
+            existing.emote = rp.emote || '';
+            existing.emoteAtMs = rp.emoteAtMs || 0;
+            existing.lastMessage = rp.lastMessage || '';
+            existing.lastMessageAtMs = rp.lastMessageAtMs || 0;
+          }
+        }
+        for (const uid of Array.from(rMap.keys())) {
+          if (!activeRemoteUids.has(uid)) rMap.delete(uid);
+        }
+
         popupsRef.current = popupsRef.current.filter((p) => nowMs - p.createdAt < 1150);
         particlesRef.current = particlesRef.current.filter(
           (pt) => nowMs - pt.createdAt < pt.lifeMs
@@ -596,6 +715,8 @@ export const MaisMaisFarmGame: React.FC<MaisMaisFarmGameProps> = ({
             animals: activeFarm.animals,
             buildings: activeFarm.buildings,
             farmer: farmerRef.current,
+            remotePlayers: Array.from(rMap.values()),
+            selectedRemoteUid,
             selectedPlotIndex,
             selectedAnimalId,
             popups: popupsRef.current,
@@ -616,6 +737,7 @@ export const MaisMaisFarmGame: React.FC<MaisMaisFarmGameProps> = ({
     return () => cancelAnimationFrame(rafId);
   }, [
     activeFarm,
+    selectedRemoteUid,
     selectedPlotIndex,
     selectedAnimalId,
     isVisiting,
@@ -623,13 +745,25 @@ export const MaisMaisFarmGame: React.FC<MaisMaisFarmGameProps> = ({
     incomingEvents.length,
   ]);
 
-  // Direct pointer/touch interaction on Canvas -> walk smoothly and act!
+  // Direct pointer/touch interaction on Canvas -> tap players, animals, plots, or walk smoothly!
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (!activeFarm || !canvasRef.current) return;
     const rect = canvasRef.current.getBoundingClientRect();
     const { scale, offsetX, offsetY } = worldScaleRef.current;
     const wx = (e.clientX - rect.left - offsetX) / scale;
     const wy = (e.clientY - rect.top - offsetY) / scale;
+
+    // 0. Check live remote players on the farm
+    for (const remote of remoteRenderMapRef.current.values()) {
+      if (Math.hypot(wx - remote.x, wy - (remote.y - 4)) <= 24) {
+        playFarmSfx('click');
+        setSelectedRemoteUid(remote.uid);
+        setSelectedAnimalId(null);
+        setSelectedPlotIndex(null);
+        return;
+      }
+    }
+    setSelectedRemoteUid(null);
 
     // 1. Check animals in pasture
     for (const animal of activeFarm.animals) {
@@ -683,6 +817,19 @@ export const MaisMaisFarmGame: React.FC<MaisMaisFarmGameProps> = ({
     };
   };
 
+  const selectedRemotePlayer = useMemo(
+    () => (selectedRemoteUid ? remotePlayers.find((p) => p.uid === selectedRemoteUid) || null : null),
+    [selectedRemoteUid, remotePlayers]
+  );
+
+  const selectedRemoteAlliance = useMemo(
+    () =>
+      selectedRemotePlayer
+        ? alliances.find((a) => a.users.includes(selectedRemotePlayer.uid)) || null
+        : null,
+    [selectedRemotePlayer, alliances]
+  );
+
   if (!farmLoaded || !myFarm || !activeFarm) {
     return (
       <div className="fixed inset-0 z-50 bg-[#2C180B] text-[#FFF5DC] flex items-center justify-center p-6">
@@ -734,6 +881,20 @@ export const MaisMaisFarmGame: React.FC<MaisMaisFarmGameProps> = ({
     (a) => a.status === 'pending' && a.recipientId === currentUser.uid
   ).length;
 
+  const triggerEmote = (emote: FarmEmoteType, emojiChar: string, labelText?: string) => {
+    spawnBurst(farmerRef.current.x, farmerRef.current.y - 16, ['#FEF08A', '#FB7185', '#38BDF8'], 8, 30);
+    addPopup(farmerRef.current.x, farmerRef.current.y - 24, emojiChar, '#FEF08A');
+    void sendFarmEmote(emote, labelText);
+  };
+
+  const handleSendChatSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!chatInput.trim()) return;
+    const msg = chatInput;
+    setChatInput('');
+    await sendFarmChatMessage(msg, 'chat');
+  };
+
   const navButtons: Array<{
     key: ModalPanel;
     label: string;
@@ -769,6 +930,13 @@ export const MaisMaisFarmGame: React.FC<MaisMaisFarmGameProps> = ({
       icon: <Sparkles className="w-4 h-4" />,
     },
     { id: 'seed', label: 'Plantar', keyHint: '4', icon: <Sprout className="w-4 h-4" /> },
+  ];
+
+  const quickEmotes: Array<{ id: FarmEmoteType; icon: string; title: string }> = [
+    { id: 'wave', icon: '👋', title: 'Acenar' },
+    { id: 'heart', icon: '❤️', title: 'Coração' },
+    { id: 'star', icon: '⭐', title: 'Estrela' },
+    { id: 'clap', icon: '👏', title: 'Aplaudir' },
   ];
 
   return (
@@ -894,26 +1062,379 @@ export const MaisMaisFarmGame: React.FC<MaisMaisFarmGameProps> = ({
             className="w-full h-full block touch-none cursor-pointer"
           />
 
+          {/* Online Players Strip + Quick Emotes + Live Chat Button */}
+          <div className="absolute top-2.5 left-2.5 z-20 flex flex-col items-start gap-1.5 max-w-[78%] sm:max-w-[65%]">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <div className="px-2.5 py-1 rounded-xl bg-[#3A1B08]/90 border-2 border-[#D99B52] text-[11px] font-bold text-[#FEF08A] flex items-center gap-1.5 shadow">
+                <span className="w-2 h-2 rounded-full bg-[#4ADE80] animate-pulse" />
+                <span>Online ({1 + remotePlayers.length})</span>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  playFarmSfx('open');
+                  setChatOpen((prev) => !prev);
+                }}
+                className={`relative px-2.5 py-1 rounded-xl border-2 text-xs font-bold flex items-center gap-1.5 shadow cursor-pointer ${
+                  chatOpen
+                    ? 'bg-[#FFF5DC] border-[#FACC15] text-[#451A03]'
+                    : 'bg-[#F8E2B4]/95 hover:bg-[#FFFBEB] border-[#5C3317] text-[#451A03]'
+                }`}
+              >
+                <MessageSquare className="w-3.5 h-3.5 text-[#854D27]" />
+                <span>Chat</span>
+                {unreadChatCount > 0 && (
+                  <span className="px-1.5 py-0.2 rounded-full bg-[#DC2626] text-white text-[10px] font-mono">
+                    {unreadChatCount}
+                  </span>
+                )}
+              </button>
+
+              <div className="flex items-center gap-1 bg-[#3A1B08]/80 border border-[#D99B52]/60 rounded-xl px-1.5 py-0.5 shadow">
+                {quickEmotes.map((em) => (
+                  <button
+                    key={em.id}
+                    type="button"
+                    title={em.title}
+                    onClick={() => triggerEmote(em.id, em.icon)}
+                    className="w-6 h-6 rounded-lg hover:bg-[#7C441E] active:scale-90 text-xs flex items-center justify-center cursor-pointer"
+                  >
+                    {em.icon}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Clickable friend avatars currently on the farm */}
+            {remotePlayers.length > 0 && (
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {remotePlayers.map((rp) => {
+                  const isHost = rp.uid === activeFarm.uid;
+                  const active = selectedRemoteUid === rp.uid;
+                  return (
+                    <button
+                      key={rp.uid}
+                      type="button"
+                      onClick={() => {
+                        playFarmSfx('click');
+                        setSelectedRemoteUid(active ? null : rp.uid);
+                      }}
+                      className={`px-2 py-1 rounded-xl border-2 text-[11px] font-bold flex items-center gap-1.5 shadow cursor-pointer ${
+                        active
+                          ? 'bg-[#FEF08A] border-[#16A34A] text-[#14532D]'
+                          : 'bg-[#FFF5DC]/95 hover:bg-[#FFFBEB] border-[#5C3317] text-[#451A03]'
+                      }`}
+                    >
+                      <img
+                        src={rp.avatarUrl}
+                        alt={rp.displayName}
+                        referrerPolicy="no-referrer"
+                        className="w-4 h-4 rounded-full object-cover border border-[#854D27]"
+                      />
+                      <span className="truncate max-w-[90px]">{rp.displayName.split(' ')[0]}</span>
+                      <span className="text-[9px] uppercase font-mono px-1 rounded bg-[#E5C997] text-[#78350F]">
+                        {isHost ? 'Dono' : 'Visita'}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {isVisiting && visitingFarm && (
+              <div className="px-2.5 py-1 rounded-xl bg-[#FFF5DC]/95 border-2 border-[#5C3317] text-[#451A03] text-[11px] font-semibold flex items-center gap-1.5 shadow">
+                {isAlliedWithVisited ? (
+                  <>
+                    <Handshake className="w-3.5 h-3.5 text-[#0066FF] shrink-0" />
+                    <span>Aliado (+15% bônus) — toque no canteiro para regar</span>
+                  </>
+                ) : (
+                  <>
+                    <Swords className="w-3.5 h-3.5 text-[#B45309] shrink-0" />
+                    <span>Toque em um canteiro maduro para tentar furtar</span>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+
           {/* Stardew-style Parchment Dialogue / Alert Banner */}
           {(bannerAlert || dialogueMsg) && (
-            <div className="absolute top-2.5 left-1/2 -translate-x-1/2 z-20 px-4 py-2 rounded-xl bg-[#FFF5DC]/95 border-2 border-[#5C3317] text-xs font-bold text-[#451A03] shadow-lg max-w-[92%] text-center">
+            <div className="absolute top-2.5 left-1/2 -translate-x-1/2 z-30 px-4 py-2 rounded-xl bg-[#FFF5DC]/95 border-2 border-[#5C3317] text-xs font-bold text-[#451A03] shadow-lg max-w-[92%] text-center pointer-events-none">
               {bannerAlert || dialogueMsg}
             </div>
           )}
 
-          {isVisiting && visitingFarm && (
-            <div className="absolute top-12 left-3 z-10 px-3 py-2 rounded-xl bg-[#FFF5DC]/95 border-2 border-[#5C3317] text-[#451A03] text-xs font-semibold flex items-center gap-2 shadow">
-              {isAlliedWithVisited ? (
-                <>
-                  <Handshake className="w-4 h-4 text-[#0066FF]" />
-                  <span>Aliado (+15% bônus) — toque para regar</span>
-                </>
-              ) : (
-                <>
-                  <Swords className="w-4 h-4 text-[#B45309]" />
-                  <span>Toque em um canteiro maduro para tentar furtar</span>
-                </>
-              )}
+          {/* Direct Player Interaction Card */}
+          {selectedRemotePlayer && (
+            <div
+              className={`absolute z-30 w-72 max-w-[calc(100%-20px)] rounded-2xl bg-[#F8E2B4] border-3 border-[#5C3317] text-[#451A03] shadow-2xl p-3 space-y-2.5 ${
+                isPortrait ? 'top-24 right-2.5' : 'bottom-20 right-24'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <img
+                    src={selectedRemotePlayer.avatarUrl}
+                    alt={selectedRemotePlayer.displayName}
+                    referrerPolicy="no-referrer"
+                    className="w-9 h-9 rounded-xl object-cover border-2 border-[#854D27] shrink-0"
+                  />
+                  <div className="min-w-0">
+                    <div className="text-xs font-display font-bold truncate">
+                      {selectedRemotePlayer.displayName}
+                    </div>
+                    <div className="text-[10px] font-mono text-[#78350F] truncate">
+                      @{selectedRemotePlayer.username} ·{' '}
+                      {selectedRemotePlayer.uid === activeFarm.uid ? 'Dono da Fazenda' : 'Visitante'}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedRemoteUid(null)}
+                  className="w-7 h-7 rounded-lg bg-[#E5C997] hover:bg-[#D4A15E] flex items-center justify-center cursor-pointer shrink-0"
+                  aria-label="Fechar interação"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerEmote(
+                      'wave',
+                      '👋',
+                      `${currentUser.displayName} acenou para ${selectedRemotePlayer.displayName}!`
+                    );
+                    showToast(`Você acenou para ${selectedRemotePlayer.displayName}!`);
+                  }}
+                  className="px-2.5 py-2 rounded-xl bg-[#FFF7E2] hover:bg-[#FFFBEB] border-2 border-[#C89B62] text-xs font-bold flex items-center justify-center gap-1 cursor-pointer"
+                >
+                  <span>👋</span>
+                  <span>Acenar</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const res = await sendComplimentToPlayer(
+                      selectedRemotePlayer.uid,
+                      selectedRemotePlayer.displayName
+                    );
+                    showToast(res.message);
+                    if (res.ok) {
+                      triggerEmote('star', '⭐');
+                      void sendFarmChatMessage(
+                        `${currentUser.displayName} elogiou ${selectedRemotePlayer.displayName}! ⭐`,
+                        'action'
+                      );
+                    }
+                  }}
+                  className="px-2.5 py-2 rounded-xl bg-[#FEF9C3] hover:bg-[#FEF08A] border-2 border-[#CA8A04] text-[#713F12] text-xs font-bold flex items-center justify-center gap-1 cursor-pointer"
+                >
+                  <Star className="w-3.5 h-3.5 text-[#CA8A04]" />
+                  <span>Elogiar</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const res = await sendGiftToPlayer(
+                      selectedRemotePlayer.uid,
+                      selectedRemotePlayer.displayName,
+                      15
+                    );
+                    showToast(res.message);
+                    if (res.ok) {
+                      addPopup(farmerRef.current.x, farmerRef.current.y - 20, '-15 ++COINS', '#FACC15');
+                      triggerEmote('heart', '🎁');
+                      void sendFarmChatMessage(
+                        `${currentUser.displayName} presenteou ${selectedRemotePlayer.displayName} com +15 ++COINS! 🎁`,
+                        'action'
+                      );
+                    }
+                  }}
+                  className="col-span-2 px-2.5 py-2 rounded-xl bg-[#16A34A] hover:bg-[#15803D] border-2 border-[#14532D] text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Gift className="w-3.5 h-3.5" />
+                  <span>Presentear 15 ++COINS</span>
+                </button>
+
+                {isVisiting && visitingFarm && selectedRemotePlayer.uid === visitingFarm.uid && isAlliedWithVisited ? (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const res = await helpWaterFriendFarm(visitingFarm);
+                      showToast(res.message);
+                      if (res.ok) {
+                        void sendFarmChatMessage(
+                          `${currentUser.displayName} ajudou a regar a fazenda de ${selectedRemotePlayer.displayName}! 💧`,
+                          'action'
+                        );
+                      }
+                    }}
+                    className="px-2.5 py-2 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] border-2 border-[#075985] text-white text-xs font-bold flex items-center justify-center gap-1 cursor-pointer"
+                  >
+                    <Droplets className="w-3.5 h-3.5" />
+                    <span>Regar</span>
+                  </button>
+                ) : selectedRemoteAlliance?.status === 'active' ? (
+                  <div className="px-2.5 py-2 rounded-xl bg-[#DCFCE7] border-2 border-[#16A34A] text-[#15803D] text-[11px] font-bold flex items-center justify-center gap-1">
+                    <Handshake className="w-3.5 h-3.5" />
+                    <span>Aliados</span>
+                  </div>
+                ) : selectedRemoteAlliance?.status === 'pending' ? (
+                  <div className="px-2.5 py-2 rounded-xl bg-[#E5C997] border-2 border-[#C89B62] text-[#78350F] text-[11px] font-bold flex items-center justify-center">
+                    Aliança Pendente
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await sendAllianceRequest(selectedRemotePlayer.uid);
+                      showToast(`Convite de Aliança enviado para ${selectedRemotePlayer.displayName}!`);
+                      void sendFarmChatMessage(
+                        `${currentUser.displayName} propôs uma Aliança para ${selectedRemotePlayer.displayName}! 🤝`,
+                        'action'
+                      );
+                    }}
+                    className="px-2.5 py-2 rounded-xl bg-[#E5B87B] hover:bg-[#D4A15E] border-2 border-[#854D27] text-[#451A03] text-xs font-bold flex items-center justify-center gap-1 cursor-pointer"
+                  >
+                    <Handshake className="w-3.5 h-3.5" />
+                    <span>Aliança</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setChatOpen(true);
+                    setSelectedRemoteUid(null);
+                  }}
+                  className="px-2.5 py-2 rounded-xl bg-[#FFF7E2] hover:bg-[#FFFBEB] border-2 border-[#5C3317] text-[#451A03] text-xs font-bold flex items-center justify-center gap-1 cursor-pointer"
+                >
+                  <MessageSquare className="w-3.5 h-3.5" />
+                  <span>Chat</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Collapsible Live Farm Chat Drawer */}
+          {chatOpen && (
+            <div
+              className={`absolute z-30 flex flex-col rounded-2xl bg-[#F8E2B4]/95 border-3 border-[#5C3317] text-[#451A03] shadow-2xl overflow-hidden ${
+                isPortrait
+                  ? 'inset-x-2.5 bottom-2.5 max-h-[62%]'
+                  : 'bottom-16 left-3 w-80 max-w-[calc(100%-24px)] h-72'
+              }`}
+            >
+              <div className="px-3 py-2 bg-gradient-to-b from-[#854D27] to-[#6B3A18] border-b-2 border-[#3A1B08] text-[#FFF5DC] flex items-center justify-between gap-2 shrink-0">
+                <div className="flex items-center gap-1.5 text-xs font-display font-bold truncate">
+                  <MessageSquare className="w-3.5 h-3.5 text-[#FDE047] shrink-0" />
+                  <span className="truncate">Chat · {activeFarm.farmName}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setChatOpen(false)}
+                  className="w-7 h-7 rounded-lg bg-[#3A1B08]/50 hover:bg-[#3A1B08] flex items-center justify-center cursor-pointer shrink-0"
+                  aria-label="Fechar chat"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div ref={chatScrollRef} className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-1.5">
+                {chatMessages.length === 0 ? (
+                  <div className="text-[11px] text-[#78350F] text-center py-4">
+                    Nenhuma mensagem ainda. Diga oi para quem visitar a fazenda!
+                  </div>
+                ) : (
+                  chatMessages.map((msg) => {
+                    const isMine = msg.senderUid === currentUser.uid;
+                    if (msg.kind === 'emote' || msg.kind === 'action') {
+                      return (
+                        <div
+                          key={msg.id}
+                          className="px-2.5 py-1 rounded-xl bg-[#FFF7E2]/90 border border-[#C89B62] text-[11px] text-[#78350F] font-semibold"
+                        >
+                          {msg.text}
+                        </div>
+                      );
+                    }
+                    return (
+                      <div
+                        key={msg.id}
+                        className={`flex items-start gap-1.5 ${isMine ? 'flex-row-reverse text-right' : ''}`}
+                      >
+                        <img
+                          src={msg.senderAvatarUrl}
+                          alt={msg.senderName}
+                          referrerPolicy="no-referrer"
+                          className="w-6 h-6 rounded-lg object-cover border border-[#854D27] shrink-0 mt-0.5"
+                        />
+                        <div
+                          className={`px-2.5 py-1.5 rounded-xl border text-xs max-w-[82%] break-words ${
+                            isMine
+                              ? 'bg-[#DCFCE7] border-[#16A34A]/50 text-[#14532D]'
+                              : 'bg-[#FFFDF5] border-[#C89B62] text-[#451A03]'
+                          }`}
+                        >
+                          <div className="text-[10px] font-bold text-[#854D27] leading-tight">
+                            {msg.senderName}
+                          </div>
+                          <div className="leading-snug">{msg.text}</div>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              {/* 1-tap quick phrases */}
+              <div className="px-2 py-1 border-t border-[#C89B62] bg-[#F3D59B]/70 flex items-center gap-1 overflow-x-auto shrink-0">
+                {[
+                  { label: '👋 Oi!', text: 'Oi! Tudo bem?' },
+                  { label: '❤️ Linda fazenda!', text: 'Que fazenda linda!' },
+                  { label: '💧 Vou regar!', text: 'Vou ajudar a regar!' },
+                  { label: '🤝 Aliança?', text: 'Bora fazer uma aliança?' },
+                ].map((q) => (
+                  <button
+                    key={q.label}
+                    type="button"
+                    onClick={() => void sendFarmChatMessage(q.text, 'chat')}
+                    className="px-2 py-0.5 rounded-lg bg-[#FFF7E2] hover:bg-[#FFFBEB] border border-[#854D27]/50 text-[10px] font-bold text-[#451A03] whitespace-nowrap cursor-pointer shrink-0"
+                  >
+                    {q.label}
+                  </button>
+                ))}
+              </div>
+
+              <form
+                onSubmit={handleSendChatSubmit}
+                className="p-2 bg-[#E5C997] border-t-2 border-[#C89B62] flex items-center gap-1.5 shrink-0"
+              >
+                <input
+                  type="text"
+                  value={chatInput}
+                  onChange={(e) => setChatInput(e.target.value)}
+                  maxLength={200}
+                  placeholder="Escreva na fazenda..."
+                  className="flex-1 min-w-0 px-2.5 py-1.5 rounded-xl bg-[#FFFDF5] border-2 border-[#854D27] text-xs text-[#451A03] placeholder:text-[#9A6B42] focus:outline-none focus:border-[#0066FF]"
+                />
+                <button
+                  type="submit"
+                  disabled={!chatInput.trim()}
+                  className="px-3 py-1.5 rounded-xl bg-[#16A34A] hover:bg-[#15803D] disabled:opacity-40 border-2 border-[#14532D] text-white text-xs font-bold flex items-center gap-1 cursor-pointer shrink-0"
+                  aria-label="Enviar mensagem"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                </button>
+              </form>
             </div>
           )}
 
@@ -1552,6 +2073,10 @@ export const MaisMaisFarmGame: React.FC<MaisMaisFarmGameProps> = ({
                             ? 'ajudou a regar suas plantações!'
                             : ev.type === 'theft'
                             ? `furtou ${ev.cropName || 'uma colheita'} da sua fazenda.`
+                            : ev.type === 'gift'
+                            ? `enviou +${ev.coinsDelta} ++COINS de presente!`
+                            : ev.type === 'compliment'
+                            ? 'elogiou sua fazenda (+10 XP)!'
                             : 'visitou a sua fazenda.'}
                         </div>
                       </div>

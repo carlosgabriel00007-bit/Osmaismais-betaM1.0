@@ -82,17 +82,47 @@ export interface FarmAllianceDoc {
   updatedAt?: Timestamp;
 }
 
+export type FarmEmoteType = '' | 'wave' | 'heart' | 'star' | 'clap' | 'gift' | 'water';
+
 export interface FarmEventDoc {
   id: string;
   targetUid: string;
   actorUid: string;
   actorName: string;
   actorAvatarUrl: string;
-  type: 'visit' | 'water_help' | 'theft';
+  type: 'visit' | 'water_help' | 'theft' | 'gift' | 'compliment';
   coinsDelta: number;
   plotIndex: number;
   cropName: string;
   applied: boolean;
+  createdAt?: Timestamp;
+}
+
+export interface FarmPresenceDoc {
+  uid: string;
+  farmHostUid: string;
+  username: string;
+  displayName: string;
+  avatarUrl: string;
+  x: number;
+  y: number;
+  facing: 'left' | 'right';
+  moving: boolean;
+  emote: FarmEmoteType;
+  emoteAtMs: number;
+  lastMessage: string;
+  lastMessageAtMs: number;
+  updatedAt?: Timestamp;
+}
+
+export interface FarmChatMessageDoc {
+  id: string;
+  farmHostUid: string;
+  senderUid: string;
+  senderName: string;
+  senderAvatarUrl: string;
+  text: string;
+  kind: 'chat' | 'emote' | 'action';
   createdAt?: Timestamp;
 }
 

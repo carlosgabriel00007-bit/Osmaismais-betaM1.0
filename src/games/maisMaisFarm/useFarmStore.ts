@@ -147,6 +147,8 @@ export function useFarmStore(currentUser: UserPublic) {
       try {
         const nextPlots = [...myFarm.plots];
         const alerts: string[] = [];
+        let bonusCoins = 0;
+        let bonusXp = 0;
 
         unapplied.forEach((ev) => {
           if (ev.type === 'water_help') {
@@ -168,12 +170,25 @@ export function useFarmStore(currentUser: UserPublic) {
               };
             }
             alerts.push(`${ev.actorName} furtou ${ev.cropName || 'uma colheita'} da sua fazenda!`);
+          } else if (ev.type === 'gift') {
+            const giftAmt = Math.max(0, Math.min(100, Math.round(ev.coinsDelta || 0)));
+            bonusCoins += giftAmt;
+            bonusXp += 8;
+            alerts.push(`${ev.actorName} te deu um presente de +${giftAmt} ++COINS!`);
+          } else if (ev.type === 'compliment') {
+            bonusXp += 10;
+            alerts.push(`${ev.actorName} elogiou a sua fazenda!`);
           }
         });
 
+        const nextXp = myFarm.xp + bonusXp;
+        const nextLevel = computeLevelState(nextXp).level;
         const batch = writeBatch(db);
         batch.update(doc(db, 'farm_profiles', currentUser.uid), {
           plots: nextPlots,
+          coins: myFarm.coins + bonusCoins,
+          xp: nextXp,
+          level: nextLevel,
           updatedAt: serverTimestamp(),
         });
         unapplied.forEach((ev) => {
@@ -183,7 +198,7 @@ export function useFarmStore(currentUser: UserPublic) {
 
         if (alerts.length > 0) {
           setBannerAlert(alerts[0]);
-          playFarmSfx('alert');
+          playFarmSfx(bonusCoins > 0 ? 'coin' : 'alert');
         }
       } catch (err) {
         handleFirestoreError(err, OperationType.WRITE, 'farm_events');
@@ -780,6 +795,105 @@ export function useFarmStore(currentUser: UserPublic) {
     }
   }, []);
 
+  const sendGiftToPlayer = useCallback(
+    async (targetUid: string, targetName: string, amount = 15) => {
+      if (!myFarm || targetUid === currentUser.uid) {
+        return { ok: false, message: 'Ação indisponível.' };
+      }
+      const giftCoins = Math.max(5, Math.min(100, Math.round(amount)));
+      if (myFarm.coins < giftCoins) {
+        return { ok: false, message: '++COINS insuficientes para presentear.' };
+      }
+      playFarmSfx('coin');
+      try {
+        const batch = writeBatch(db);
+        const now = serverTimestamp();
+        batch.set(doc(collection(db, 'farm_events')), {
+          targetUid,
+          actorUid: currentUser.uid,
+          actorName: currentUser.displayName,
+          actorAvatarUrl: currentUser.avatarUrl,
+          type: 'gift',
+          coinsDelta: giftCoins,
+          plotIndex: -1,
+          cropName: '',
+          applied: false,
+          createdAt: now,
+        });
+        batch.set(doc(collection(db, 'notifications')), {
+          recipientId: targetUid,
+          actorId: currentUser.uid,
+          actorName: currentUser.displayName,
+          actorAvatarUrl: currentUser.avatarUrl,
+          type: 'star',
+          targetId: currentUser.uid,
+          previewText: `${currentUser.displayName} te enviou +${giftCoins} ++COINS no MAIS MAIS FARM!`,
+          read: false,
+          createdAt: now,
+        });
+        await batch.commit();
+
+        await commitMyFarmUpdate((prev) => ({
+          ...prev,
+          coins: Math.max(0, prev.coins - giftCoins),
+          xp: prev.xp + 12,
+        }));
+        return { ok: true, message: `Presenteou ${targetName} com +${giftCoins} ++COINS! (+12 XP)` };
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, 'farm_events');
+        return { ok: false, message: 'Erro ao enviar presente.' };
+      }
+    },
+    [myFarm, currentUser, commitMyFarmUpdate]
+  );
+
+  const sendComplimentToPlayer = useCallback(
+    async (targetUid: string, targetName: string) => {
+      if (!myFarm || targetUid === currentUser.uid) {
+        return { ok: false, message: 'Ação indisponível.' };
+      }
+      playFarmSfx('sparkle');
+      try {
+        const batch = writeBatch(db);
+        const now = serverTimestamp();
+        batch.set(doc(collection(db, 'farm_events')), {
+          targetUid,
+          actorUid: currentUser.uid,
+          actorName: currentUser.displayName,
+          actorAvatarUrl: currentUser.avatarUrl,
+          type: 'compliment',
+          coinsDelta: 0,
+          plotIndex: -1,
+          cropName: '',
+          applied: false,
+          createdAt: now,
+        });
+        batch.set(doc(collection(db, 'notifications')), {
+          recipientId: targetUid,
+          actorId: currentUser.uid,
+          actorName: currentUser.displayName,
+          actorAvatarUrl: currentUser.avatarUrl,
+          type: 'star',
+          targetId: currentUser.uid,
+          previewText: `${currentUser.displayName} elogiou sua fazenda no MAIS MAIS FARM!`,
+          read: false,
+          createdAt: now,
+        });
+        await batch.commit();
+
+        await commitMyFarmUpdate((prev) => ({
+          ...prev,
+          xp: prev.xp + 8,
+        }));
+        return { ok: true, message: `Você elogiou a fazenda de ${targetName}! (+8 XP)` };
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, 'farm_events');
+        return { ok: false, message: 'Erro ao elogiar fazenda.' };
+      }
+    },
+    [myFarm, currentUser, commitMyFarmUpdate]
+  );
+
   return {
     myFarm,
     clubFarms,
@@ -802,6 +916,8 @@ export function useFarmStore(currentUser: UserPublic) {
     claimMission,
     helpWaterFriendFarm,
     attemptTheftOnFarm,
+    sendGiftToPlayer,
+    sendComplimentToPlayer,
     sendAllianceRequest,
     acceptAlliance,
     removeAlliance,
