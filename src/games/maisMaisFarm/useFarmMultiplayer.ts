@@ -9,6 +9,7 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  updateDoc,
   where,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../../firebase';
@@ -21,18 +22,41 @@ import {
 } from './types';
 
 const STALE_MS = 45_000;
+const STEADY_SYNC_MS = 110;
+
+export interface LiveRemotePlayer extends FarmPresenceDoc {
+  receivedAtMs: number;
+}
+
+interface LocalMoveState {
+  x: number;
+  y: number;
+  tx: number;
+  ty: number;
+  vx: number;
+  vy: number;
+  facing: 'left' | 'right';
+  moving: boolean;
+}
 
 export function useFarmMultiplayer(
   currentUser: UserPublic,
   activeFarmUid: string | null,
   farmReady: boolean
 ) {
-  const [rawPresence, setRawPresence] = useState<FarmPresenceDoc[]>([]);
+  const [remotePlayers, setRemotePlayers] = useState<FarmPresenceDoc[]>([]);
   const [chatMessages, setChatMessages] = useState<FarmChatMessageDoc[]>([]);
 
-  const lastPosRef = useRef<{ x: number; y: number; facing: 'left' | 'right'; moving: boolean }>({
+  // High-frequency ref read directly by the 60fps canvas loop (zero React re-render delay)
+  const liveRemotePlayersRef = useRef<LiveRemotePlayer[]>([]);
+
+  const lastPosRef = useRef<LocalMoveState>({
     x: 205,
     y: 152,
+    tx: 205,
+    ty: 152,
+    vx: 0,
+    vy: 0,
     facing: 'right',
     moving: false,
   });
@@ -47,45 +71,99 @@ export function useFarmMultiplayer(
     lastMessage: '',
     lastMessageAtMs: 0,
   });
+
   const lastSyncMsRef = useRef<number>(0);
   const currentHostRef = useRef<string | null>(null);
+  const docCreatedForHostRef = useRef<string | null>(null);
+  const isWritingRef = useRef<boolean>(false);
+  const pendingFlushRef = useRef<{ hostUid: string; fullPayload: boolean } | null>(null);
+  const prevMetaSigRef = useRef<string>('');
 
-  const pushPresence = useCallback(
-    async (hostUid: string, force = false) => {
-      if (!hostUid || !farmReady) return;
-      const now = Date.now();
-      if (!force && now - lastSyncMsRef.current < 280) return;
-      lastSyncMsRef.current = now;
+  const flushPresenceNow = useCallback(
+    async (hostUid: string, fullPayload: boolean) => {
+      if (!hostUid || !farmReady || currentHostRef.current !== hostUid) return;
+
+      if (isWritingRef.current) {
+        pendingFlushRef.current = {
+          hostUid,
+          fullPayload: Boolean(pendingFlushRef.current?.fullPayload || fullPayload),
+        };
+        return;
+      }
+
+      isWritingRef.current = true;
+      lastSyncMsRef.current = Date.now();
 
       const pos = lastPosRef.current;
       const bubble = localBubbleRef.current;
-      const payload: Omit<FarmPresenceDoc, 'updatedAt'> & { updatedAt: ReturnType<typeof serverTimestamp> } = {
-        uid: currentUser.uid,
-        farmHostUid: hostUid,
-        username: currentUser.username,
-        displayName: currentUser.displayName,
-        avatarUrl: currentUser.avatarUrl,
-        x: Math.max(0, Math.min(700, Math.round(pos.x))),
-        y: Math.max(0, Math.min(450, Math.round(pos.y))),
-        facing: pos.facing,
-        moving: pos.moving,
-        emote: bubble.emote,
-        emoteAtMs: Math.max(0, Math.round(bubble.emoteAtMs)),
-        lastMessage: bubble.lastMessage.slice(0, 120),
-        lastMessageAtMs: Math.max(0, Math.round(bubble.lastMessageAtMs)),
-        updatedAt: serverTimestamp(),
-      };
+      const x = Math.max(0, Math.min(700, Math.round(pos.x)));
+      const y = Math.max(0, Math.min(450, Math.round(pos.y)));
+      const tx = Math.max(0, Math.min(700, Math.round(pos.tx)));
+      const ty = Math.max(0, Math.min(450, Math.round(pos.ty)));
+      const vx = Math.max(-300, Math.min(300, Math.round(pos.vx)));
+      const vy = Math.max(-300, Math.min(300, Math.round(pos.vy)));
+
+      const docRef = doc(db, 'farm_profiles', hostUid, 'presence', currentUser.uid);
 
       try {
-        await setDoc(doc(db, 'farm_profiles', hostUid, 'presence', currentUser.uid), payload);
+        if (!fullPayload && docCreatedForHostRef.current === hostUid) {
+          // Lightweight delta update (~150 bytes instead of resending avatarUrl)
+          await updateDoc(docRef, {
+            x,
+            y,
+            tx,
+            ty,
+            vx,
+            vy,
+            facing: pos.facing,
+            moving: pos.moving,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          const payload: Omit<FarmPresenceDoc, 'updatedAt'> & {
+            updatedAt: ReturnType<typeof serverTimestamp>;
+          } = {
+            uid: currentUser.uid,
+            farmHostUid: hostUid,
+            username: currentUser.username,
+            displayName: currentUser.displayName,
+            avatarUrl: currentUser.avatarUrl,
+            x,
+            y,
+            tx,
+            ty,
+            vx,
+            vy,
+            facing: pos.facing,
+            moving: pos.moving,
+            emote: bubble.emote,
+            emoteAtMs: Math.max(0, Math.round(bubble.emoteAtMs)),
+            lastMessage: bubble.lastMessage.slice(0, 120),
+            lastMessageAtMs: Math.max(0, Math.round(bubble.lastMessageAtMs)),
+            updatedAt: serverTimestamp(),
+          };
+          await setDoc(docRef, payload);
+          docCreatedForHostRef.current = hostUid;
+        }
       } catch (err) {
-        // Ignore transient write errors when switching rooms quickly
-        if (currentHostRef.current === hostUid) {
+        // Fallback to full setDoc if doc didn't exist yet when trying updateDoc
+        const code = (err as { code?: string })?.code;
+        if (!fullPayload && (code === 'not-found' || String(err).includes('No document to update'))) {
+          docCreatedForHostRef.current = null;
+          pendingFlushRef.current = { hostUid, fullPayload: true };
+        } else if (currentHostRef.current === hostUid) {
           handleFirestoreError(
             err,
             OperationType.WRITE,
             `farm_profiles/${hostUid}/presence/${currentUser.uid}`
           );
+        }
+      } finally {
+        isWritingRef.current = false;
+        const queued = pendingFlushRef.current;
+        pendingFlushRef.current = null;
+        if (queued && queued.hostUid === currentHostRef.current) {
+          void flushPresenceNow(queued.hostUid, queued.fullPayload);
         }
       }
     },
@@ -96,11 +174,15 @@ export function useFarmMultiplayer(
   useEffect(() => {
     if (!activeFarmUid || !farmReady) return;
     currentHostRef.current = activeFarmUid;
+    docCreatedForHostRef.current = null;
+    pendingFlushRef.current = null;
+    liveRemotePlayersRef.current = [];
+    prevMetaSigRef.current = '';
 
-    void pushPresence(activeFarmUid, true);
+    void flushPresenceNow(activeFarmUid, true);
 
     const heartbeat = setInterval(() => {
-      void pushPresence(activeFarmUid, true);
+      void flushPresenceNow(activeFarmUid, false);
     }, 10_000);
 
     const onPageHide = () => {
@@ -116,16 +198,19 @@ export function useFarmMultiplayer(
       if (currentHostRef.current === activeFarmUid) {
         currentHostRef.current = null;
       }
+      docCreatedForHostRef.current = null;
+      pendingFlushRef.current = null;
       void deleteDoc(doc(db, 'farm_profiles', activeFarmUid, 'presence', currentUser.uid)).catch(
         () => {}
       );
     };
-  }, [activeFarmUid, farmReady, currentUser.uid, pushPresence]);
+  }, [activeFarmUid, farmReady, currentUser.uid, flushPresenceNow]);
 
   // Listen to live players on active farm
   useEffect(() => {
     if (!activeFarmUid || !farmReady) {
-      setRawPresence([]);
+      liveRemotePlayersRef.current = [];
+      setRemotePlayers([]);
       return;
     }
 
@@ -137,14 +222,33 @@ export function useFarmMultiplayer(
     const unsub = onSnapshot(
       q,
       (snap) => {
-        setRawPresence(snap.docs.map((d) => d.data() as FarmPresenceDoc));
+        const now = Date.now();
+        const fresh: LiveRemotePlayer[] = [];
+        for (const d of snap.docs) {
+          const p = d.data() as FarmPresenceDoc;
+          if (p.uid === currentUser.uid) continue;
+          const updatedMs = p.updatedAt?.toMillis();
+          if (updatedMs && now - updatedMs > STALE_MS) continue;
+          fresh.push({ ...p, receivedAtMs: now });
+        }
+        // Always update ref immediately for 60fps canvas without React lag
+        liveRemotePlayersRef.current = fresh;
+
+        // Only trigger React state update when player list or bubbles change (not on raw movement ticks)
+        const metaSig = fresh
+          .map((p) => `${p.uid}|${p.displayName}|${p.emoteAtMs}|${p.lastMessageAtMs}`)
+          .join(';');
+        if (metaSig !== prevMetaSigRef.current) {
+          prevMetaSigRef.current = metaSig;
+          setRemotePlayers(fresh);
+        }
       },
       (err) => {
         handleFirestoreError(err, OperationType.LIST, `farm_profiles/${activeFarmUid}/presence`);
       }
     );
     return () => unsub();
-  }, [activeFarmUid, farmReady]);
+  }, [activeFarmUid, farmReady, currentUser.uid]);
 
   // Listen to live chat on active farm
   useEffect(() => {
@@ -165,7 +269,9 @@ export function useFarmMultiplayer(
           id: d.id,
           ...(d.data() as Omit<FarmChatMessageDoc, 'id'>),
         }));
-        list.sort((a, b) => (a.createdAt?.toMillis() || Date.now()) - (b.createdAt?.toMillis() || Date.now()));
+        list.sort(
+          (a, b) => (a.createdAt?.toMillis() || Date.now()) - (b.createdAt?.toMillis() || Date.now())
+        );
         setChatMessages(list);
       },
       (err) => {
@@ -175,17 +281,37 @@ export function useFarmMultiplayer(
     return () => unsub();
   }, [activeFarmUid, farmReady]);
 
-  // Sync farmer position updates from 60fps loop (throttled)
+  // Sync farmer position + target/velocity updates from 60fps loop
   const syncLocalMovement = useCallback(
-    (x: number, y: number, facing: 'left' | 'right', moving: boolean) => {
+    (
+      x: number,
+      y: number,
+      facing: 'left' | 'right',
+      moving: boolean,
+      tx: number,
+      ty: number,
+      vx: number,
+      vy: number
+    ) => {
       const prev = lastPosRef.current;
-      const movedEnough = Math.hypot(x - prev.x, y - prev.y) >= 3 || moving !== prev.moving || facing !== prev.facing;
-      lastPosRef.current = { x, y, facing, moving };
-      if (!activeFarmUid || !movedEnough) return;
-      // Push immediate stop when arriving/halting or throttled while walking
-      void pushPresence(activeFarmUid, !moving && prev.moving);
+      const stateChanged =
+        moving !== prev.moving ||
+        facing !== prev.facing ||
+        Math.hypot(tx - prev.tx, ty - prev.ty) >= 8 ||
+        Math.hypot(vx - prev.vx, vy - prev.vy) >= 35;
+
+      const movedEnough = Math.hypot(x - prev.x, y - prev.y) >= 3;
+      lastPosRef.current = { x, y, tx, ty, vx, vy, facing, moving };
+
+      if (!activeFarmUid) return;
+      if (!stateChanged && !movedEnough) return;
+
+      const now = Date.now();
+      if (stateChanged || now - lastSyncMsRef.current >= STEADY_SYNC_MS) {
+        void flushPresenceNow(activeFarmUid, false);
+      }
     },
-    [activeFarmUid, pushPresence]
+    [activeFarmUid, flushPresenceNow]
   );
 
   const sendFarmChatMessage = useCallback(
@@ -200,7 +326,7 @@ export function useFarmMultiplayer(
         lastMessage: text.slice(0, 120),
         lastMessageAtMs: now,
       };
-      void pushPresence(activeFarmUid, true);
+      void flushPresenceNow(activeFarmUid, true);
       playFarmSfx('click');
 
       try {
@@ -217,7 +343,7 @@ export function useFarmMultiplayer(
         handleFirestoreError(err, OperationType.CREATE, `farm_profiles/${activeFarmUid}/chat`);
       }
     },
-    [activeFarmUid, farmReady, currentUser, pushPresence]
+    [activeFarmUid, farmReady, currentUser, flushPresenceNow]
   );
 
   const sendFarmEmote = useCallback(
@@ -230,7 +356,7 @@ export function useFarmMultiplayer(
         emoteAtMs: now,
       };
       playFarmSfx('sparkle');
-      await pushPresence(activeFarmUid, true);
+      await flushPresenceNow(activeFarmUid, true);
 
       if (chatLabel) {
         try {
@@ -248,18 +374,8 @@ export function useFarmMultiplayer(
         }
       }
     },
-    [activeFarmUid, farmReady, currentUser, pushPresence]
+    [activeFarmUid, farmReady, currentUser, flushPresenceNow]
   );
-
-  const remotePlayers = useMemo(() => {
-    const now = Date.now();
-    return rawPresence.filter((p) => {
-      if (p.uid === currentUser.uid) return false;
-      const updatedMs = p.updatedAt?.toMillis();
-      if (updatedMs && now - updatedMs > STALE_MS) return false;
-      return true;
-    });
-  }, [rawPresence, currentUser.uid]);
 
   const localSpeech = useMemo(() => {
     const b = localBubbleRef.current;
@@ -269,10 +385,11 @@ export function useFarmMultiplayer(
       lastMessage: b.lastMessage,
       lastMessageAtMs: b.lastMessageAtMs,
     };
-  }, [rawPresence, chatMessages]);
+  }, [remotePlayers, chatMessages]);
 
   return {
     remotePlayers,
+    liveRemotePlayersRef,
     chatMessages,
     localSpeech,
     syncLocalMovement,

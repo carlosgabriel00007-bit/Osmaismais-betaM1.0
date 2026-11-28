@@ -412,7 +412,8 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'uid', 'farmHostUid', 'username', 'displayName', 'avatarUrl',
-          'x', 'y', 'facing', 'moving', 'emote', 'emoteAtMs',
+          'x', 'y', 'tx', 'ty', 'vx', 'vy',
+          'facing', 'moving', 'emote', 'emoteAtMs',
           'lastMessage', 'lastMessageAtMs', 'updatedAt'
         ]) &&
         data.uid is string && data.uid == userId && isValidId(data.uid) &&
@@ -422,6 +423,10 @@ service cloud.firestore {
         data.avatarUrl is string && data.avatarUrl.size() <= 350000 &&
         data.x is int && data.x >= 0 && data.x <= 700 &&
         data.y is int && data.y >= 0 && data.y <= 450 &&
+        (!('tx' in data) || (data.tx is int && data.tx >= 0 && data.tx <= 700)) &&
+        (!('ty' in data) || (data.ty is int && data.ty >= 0 && data.ty <= 450)) &&
+        (!('vx' in data) || (data.vx is int && data.vx >= -300 && data.vx <= 300)) &&
+        (!('vy' in data) || (data.vy is int && data.vy >= -300 && data.vy <= 300)) &&
         data.facing in ['left', 'right'] &&
         data.moving is bool &&
         data.emote is string && data.emote.size() <= 20 &&

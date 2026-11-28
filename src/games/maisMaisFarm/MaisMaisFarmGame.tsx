@@ -189,6 +189,7 @@ export const MaisMaisFarmGame: React.FC<MaisMaisFarmGameProps> = ({
 
   const {
     remotePlayers,
+    liveRemotePlayersRef,
     chatMessages,
     localSpeech,
     syncLocalMovement,
@@ -196,14 +197,36 @@ export const MaisMaisFarmGame: React.FC<MaisMaisFarmGameProps> = ({
     sendFarmEmote,
   } = useFarmMultiplayer(currentUser, activeFarmUid, farmLoaded);
 
-  const remotePlayersRef = useRef(remotePlayers);
   const localSpeechRef = useRef(localSpeech);
   const syncMovementRef = useRef(syncLocalMovement);
+  const activeFarmRef = useRef(activeFarm);
+  const selectedRemoteUidRef = useRef(selectedRemoteUid);
+  const selectedPlotIndexRef = useRef(selectedPlotIndex);
+  const selectedAnimalIdRef = useRef(selectedAnimalId);
+  const isVisitingRef = useRef(isVisiting);
+  const isAlliedRef = useRef(isAlliedWithVisited);
+  const unreadEventsCountRef = useRef(isVisiting ? 0 : incomingEvents.length);
   useEffect(() => {
-    remotePlayersRef.current = remotePlayers;
     localSpeechRef.current = localSpeech;
     syncMovementRef.current = syncLocalMovement;
-  }, [remotePlayers, localSpeech, syncLocalMovement]);
+    activeFarmRef.current = activeFarm;
+    selectedRemoteUidRef.current = selectedRemoteUid;
+    selectedPlotIndexRef.current = selectedPlotIndex;
+    selectedAnimalIdRef.current = selectedAnimalId;
+    isVisitingRef.current = isVisiting;
+    isAlliedRef.current = isAlliedWithVisited;
+    unreadEventsCountRef.current = isVisiting ? 0 : incomingEvents.length;
+  }, [
+    localSpeech,
+    syncLocalMovement,
+    activeFarm,
+    selectedRemoteUid,
+    selectedPlotIndex,
+    selectedAnimalId,
+    isVisiting,
+    isAlliedWithVisited,
+    incomingEvents.length,
+  ]);
 
   useEffect(() => {
     remoteRenderMapRef.current.clear();
@@ -540,8 +563,11 @@ export const MaisMaisFarmGame: React.FC<MaisMaisFarmGameProps> = ({
     };
   }, [activePanel, selectedRemoteUid, chatOpen, triggerFarmerAction, ownedSeeds]);
 
-  // Main 60fps Canvas Render, Smooth Walk-To-Target & Particles Loop
+  const hasActiveFarm = Boolean(farmLoaded && activeFarm);
+
+  // Main 60fps Canvas Render, Smooth Walk-To-Target, Dead-Reckoning & Particles Loop
   useEffect(() => {
+    if (!hasActiveFarm) return;
     let rafId = 0;
     let lastTs = performance.now();
 
@@ -551,7 +577,8 @@ export const MaisMaisFarmGame: React.FC<MaisMaisFarmGameProps> = ({
 
       const canvas = canvasRef.current;
       const box = canvasBoxRef.current;
-      if (canvas && box && activeFarm) {
+      const farmNow = activeFarmRef.current;
+      if (canvas && box && farmNow) {
         const dpr = Math.min(2, window.devicePixelRatio || 1);
         const bw = Math.max(200, box.clientWidth);
         const bh = Math.max(180, box.clientHeight);
@@ -569,13 +596,22 @@ export const MaisMaisFarmGame: React.FC<MaisMaisFarmGameProps> = ({
         if (keys['d'] || keys['arrowright']) dx += 1;
 
         const farmer = farmerRef.current;
+        let moveVx = 0;
+        let moveVy = 0;
+        let targetX = farmer.x;
+        let targetY = farmer.y;
+
         if (dx !== 0 || dy !== 0) {
           // Manual control cancels click-to-walk target
           walkTargetRef.current = null;
           const mag = Math.hypot(dx, dy);
           const speed = 158;
-          farmer.x = Math.max(58, Math.min(WORLD_W - 24, farmer.x + (dx / mag) * speed * dt));
-          farmer.y = Math.max(134, Math.min(WORLD_H - 20, farmer.y + (dy / mag) * speed * dt));
+          moveVx = (dx / mag) * speed;
+          moveVy = (dy / mag) * speed;
+          farmer.x = Math.max(58, Math.min(WORLD_W - 24, farmer.x + moveVx * dt));
+          farmer.y = Math.max(134, Math.min(WORLD_H - 20, farmer.y + moveVy * dt));
+          targetX = Math.max(58, Math.min(WORLD_W - 24, farmer.x + moveVx * 0.25));
+          targetY = Math.max(134, Math.min(WORLD_H - 20, farmer.y + moveVy * 0.25));
           if (dx < 0) farmer.facing = 'left';
           if (dx > 0) farmer.facing = 'right';
           farmer.moving = true;
@@ -583,7 +619,7 @@ export const MaisMaisFarmGame: React.FC<MaisMaisFarmGameProps> = ({
 
           let bestPlot: number | null = null;
           let bestPlotDist = 48;
-          activeFarm.plots.forEach((_, idx) => {
+          farmNow.plots.forEach((_, idx) => {
             const r = getPlotRect(idx);
             const dist = Math.hypot(farmer.x - r.cx, farmer.y - r.cy);
             if (dist < bestPlotDist) {
@@ -594,7 +630,7 @@ export const MaisMaisFarmGame: React.FC<MaisMaisFarmGameProps> = ({
 
           let bestAnimal: string | null = null;
           let bestAnimalDist = 44;
-          activeFarm.animals.forEach((a) => {
+          farmNow.animals.forEach((a) => {
             const dist = Math.hypot(farmer.x - a.x, farmer.y - a.y);
             if (dist < bestAnimalDist) {
               bestAnimalDist = dist;
@@ -603,11 +639,23 @@ export const MaisMaisFarmGame: React.FC<MaisMaisFarmGameProps> = ({
           });
 
           if (bestAnimal && bestAnimalDist < bestPlotDist) {
-            setSelectedAnimalId(bestAnimal);
-            setSelectedPlotIndex(null);
+            if (selectedAnimalIdRef.current !== bestAnimal) {
+              selectedAnimalIdRef.current = bestAnimal;
+              setSelectedAnimalId(bestAnimal);
+            }
+            if (selectedPlotIndexRef.current !== null) {
+              selectedPlotIndexRef.current = null;
+              setSelectedPlotIndex(null);
+            }
           } else if (bestPlot !== null) {
-            setSelectedPlotIndex(bestPlot);
-            setSelectedAnimalId(null);
+            if (selectedPlotIndexRef.current !== bestPlot) {
+              selectedPlotIndexRef.current = bestPlot;
+              setSelectedPlotIndex(bestPlot);
+            }
+            if (selectedAnimalIdRef.current !== null) {
+              selectedAnimalIdRef.current = null;
+              setSelectedAnimalId(null);
+            }
           }
         } else if (walkTargetRef.current) {
           const wt = walkTargetRef.current;
@@ -620,6 +668,8 @@ export const MaisMaisFarmGame: React.FC<MaisMaisFarmGameProps> = ({
             farmer.x = wt.x;
             farmer.y = wt.y;
             farmer.moving = false;
+            targetX = wt.x;
+            targetY = wt.y;
             walkTargetRef.current = null;
             if (wt.kind === 'plot') {
               void interactPlotRef.current(wt.index);
@@ -629,8 +679,12 @@ export const MaisMaisFarmGame: React.FC<MaisMaisFarmGameProps> = ({
               interactHotspotRef.current(wt.id);
             }
           } else {
-            farmer.x += (tdx / dist) * speed * dt;
-            farmer.y += (tdy / dist) * speed * dt;
+            moveVx = (tdx / dist) * speed;
+            moveVy = (tdy / dist) * speed;
+            targetX = wt.x;
+            targetY = wt.y;
+            farmer.x += moveVx * dt;
+            farmer.y += moveVy * dt;
             if (Math.abs(tdx) > 1) farmer.facing = tdx >= 0 ? 'right' : 'left';
             farmer.moving = true;
             farmer.actionTick += 1;
@@ -644,21 +698,52 @@ export const MaisMaisFarmGame: React.FC<MaisMaisFarmGameProps> = ({
         farmer.emoteAtMs = localSpeechRef.current.emoteAtMs;
         farmer.lastMessage = localSpeechRef.current.lastMessage;
         farmer.lastMessageAtMs = localSpeechRef.current.lastMessageAtMs;
-        syncMovementRef.current(farmer.x, farmer.y, farmer.facing, farmer.moving);
+        syncMovementRef.current(
+          farmer.x,
+          farmer.y,
+          farmer.facing,
+          farmer.moving,
+          targetX,
+          targetY,
+          moveVx,
+          moveVy
+        );
 
-        // Smoothly interpolate online remote players
+        // Real-time Dead-Reckoning + Target Prediction for online remote players
         const rMap = remoteRenderMapRef.current;
         const activeRemoteUids = new Set<string>();
-        const lerpAlpha = Math.min(1, dt * 10);
-        for (const rp of remotePlayersRef.current) {
+        for (const rp of liveRemotePlayersRef.current) {
           activeRemoteUids.add(rp.uid);
           const existing = rMap.get(rp.uid);
-          const isHost = rp.uid === activeFarm.uid;
+          const isHost = rp.uid === farmNow.uid;
+          const elapsedSincePacket = Math.min(0.4, Math.max(0, (nowMs - rp.receivedAtMs) / 1000));
+          const rvx = rp.vx ?? 0;
+          const rvy = rp.vy ?? 0;
+
+          // Estimate where remote player actually is right now!
+          let predictedX = rp.x;
+          let predictedY = rp.y;
+          if (rp.moving) {
+            if (rvx !== 0 || rvy !== 0) {
+              predictedX = Math.max(58, Math.min(WORLD_W - 24, rp.x + rvx * elapsedSincePacket));
+              predictedY = Math.max(134, Math.min(WORLD_H - 20, rp.y + rvy * elapsedSincePacket));
+            } else if (rp.tx !== undefined && rp.ty !== undefined) {
+              const tdx = rp.tx - rp.x;
+              const tdy = rp.ty - rp.y;
+              const tdist = Math.hypot(tdx, tdy);
+              if (tdist > 2) {
+                const stepDist = Math.min(tdist, 195 * elapsedSincePacket);
+                predictedX = rp.x + (tdx / tdist) * stepDist;
+                predictedY = rp.y + (tdy / tdist) * stepDist;
+              }
+            }
+          }
+
           if (!existing) {
             rMap.set(rp.uid, {
               uid: rp.uid,
-              x: rp.x,
-              y: rp.y,
+              x: predictedX,
+              y: predictedY,
               facing: rp.facing,
               moving: rp.moving,
               actionTick: 0,
@@ -670,13 +755,42 @@ export const MaisMaisFarmGame: React.FC<MaisMaisFarmGameProps> = ({
               lastMessageAtMs: rp.lastMessageAtMs || 0,
             });
           } else {
-            const dxR = rp.x - existing.x;
-            const dyR = rp.y - existing.y;
-            const distR = Math.hypot(dxR, dyR);
-            existing.x += dxR * lerpAlpha;
-            existing.y += dyR * lerpAlpha;
+            // Advance smoothly along velocity/target first, then blend gently toward predicted server pos
+            if (rp.moving) {
+              if (rvx !== 0 || rvy !== 0) {
+                existing.x = Math.max(58, Math.min(WORLD_W - 24, existing.x + rvx * dt));
+                existing.y = Math.max(134, Math.min(WORLD_H - 20, existing.y + rvy * dt));
+              } else if (rp.tx !== undefined && rp.ty !== undefined) {
+                const tdx = rp.tx - existing.x;
+                const tdy = rp.ty - existing.y;
+                const tdist = Math.hypot(tdx, tdy);
+                if (tdist > 4) {
+                  const step = Math.min(tdist, 195 * dt);
+                  existing.x += (tdx / tdist) * step;
+                  existing.y += (tdy / tdist) * step;
+                }
+              }
+            }
+
+            const errX = predictedX - existing.x;
+            const errY = predictedY - existing.y;
+            const errDist = Math.hypot(errX, errY);
+            if (errDist > 120) {
+              // Snap huge teleports immediately (e.g. tab resume)
+              existing.x = predictedX;
+              existing.y = predictedY;
+            } else {
+              const correctionAlpha = rp.moving ? Math.min(1, dt * 10) : Math.min(1, dt * 22);
+              existing.x += errX * correctionAlpha;
+              existing.y += errY * correctionAlpha;
+              if (!rp.moving && errDist < 0.8) {
+                existing.x = predictedX;
+                existing.y = predictedY;
+              }
+            }
+
             existing.facing = rp.facing;
-            existing.moving = rp.moving || distR > 0.6;
+            existing.moving = rp.moving || errDist > 1.2;
             if (existing.moving) existing.actionTick += 1;
             existing.name = rp.displayName;
             existing.isHost = isHost;
@@ -711,20 +825,20 @@ export const MaisMaisFarmGame: React.FC<MaisMaisFarmGameProps> = ({
           ctx.scale(scale, scale);
 
           renderFarmWorld(ctx, {
-            plots: activeFarm.plots,
-            animals: activeFarm.animals,
-            buildings: activeFarm.buildings,
+            plots: farmNow.plots,
+            animals: farmNow.animals,
+            buildings: farmNow.buildings,
             farmer: farmerRef.current,
             remotePlayers: Array.from(rMap.values()),
-            selectedRemoteUid,
-            selectedPlotIndex,
-            selectedAnimalId,
+            selectedRemoteUid: selectedRemoteUidRef.current,
+            selectedPlotIndex: selectedPlotIndexRef.current,
+            selectedAnimalId: selectedAnimalIdRef.current,
             popups: popupsRef.current,
             particles: particlesRef.current,
             nowMs,
-            isVisiting,
-            hasAllianceWithHost: isAlliedWithVisited,
-            unreadEventsCount: isVisiting ? 0 : incomingEvents.length,
+            isVisiting: isVisitingRef.current,
+            hasAllianceWithHost: isAlliedRef.current,
+            unreadEventsCount: unreadEventsCountRef.current,
           });
           ctx.restore();
         }
@@ -735,15 +849,7 @@ export const MaisMaisFarmGame: React.FC<MaisMaisFarmGameProps> = ({
 
     rafId = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(rafId);
-  }, [
-    activeFarm,
-    selectedRemoteUid,
-    selectedPlotIndex,
-    selectedAnimalId,
-    isVisiting,
-    isAlliedWithVisited,
-    incomingEvents.length,
-  ]);
+  }, [hasActiveFarm]);
 
   // Direct pointer/touch interaction on Canvas -> tap players, animals, plots, or walk smoothly!
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {

@@ -106,6 +106,10 @@ export interface FarmPresenceDoc {
   avatarUrl: string;
   x: number;
   y: number;
+  tx?: number;
+  ty?: number;
+  vx?: number;
+  vy?: number;
   facing: 'left' | 'right';
   moving: boolean;
   emote: FarmEmoteType;
