@@ -196,7 +196,7 @@ export function getDayCycleInfo(nowMs: number): {
   return { phase: 'night', label: 'Noite', clockText, t };
 }
 
-function px(
+export function px(
   ctx: CanvasRenderingContext2D,
   x: number,
   y: number,
@@ -208,7 +208,7 @@ function px(
   ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
 }
 
-function drawOutlinedRect(
+export function drawOutlinedRect(
   ctx: CanvasRenderingContext2D,
   x: number,
   y: number,
@@ -920,7 +920,7 @@ function drawSpeechAndEmote(
   }
 }
 
-function drawRemoteFarmer(
+export function drawRemoteFarmer(
   ctx: CanvasRenderingContext2D,
   remote: RemoteFarmerRenderState,
   selected: boolean,
@@ -981,7 +981,7 @@ function drawRemoteFarmer(
   );
 }
 
-function drawFarmer(ctx: CanvasRenderingContext2D, farmer: FarmerRenderState, nowMs: number) {
+export function drawFarmer(ctx: CanvasRenderingContext2D, farmer: FarmerRenderState, nowMs: number) {
   const fx = Math.round(farmer.x);
   const fy = Math.round(farmer.y);
   const step = farmer.moving ? Math.sin(farmer.actionTick * 0.38) * 3 : 0;
@@ -1064,7 +1064,7 @@ function drawAmbientLife(ctx: CanvasRenderingContext2D, nowMs: number, phase: Da
   }
 }
 
-function drawParticlesAndPopups(
+export function drawParticlesAndPopups(
   ctx: CanvasRenderingContext2D,
   particles: FarmParticle[],
   popups: FloatingPopup[],

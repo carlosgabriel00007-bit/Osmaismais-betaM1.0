@@ -19,6 +19,7 @@ import {
   FarmChatMessageDoc,
   FarmEmoteType,
   FarmPresenceDoc,
+  FarmScene,
 } from './types';
 
 const STALE_MS = 45_000;
@@ -35,6 +36,7 @@ interface LocalMoveState {
   ty: number;
   vx: number;
   vy: number;
+  scene: FarmScene;
   facing: 'left' | 'right';
   moving: boolean;
 }
@@ -57,6 +59,7 @@ export function useFarmMultiplayer(
     ty: 152,
     vx: 0,
     vy: 0,
+    scene: 'exterior',
     facing: 'right',
     moving: false,
   });
@@ -115,6 +118,7 @@ export function useFarmMultiplayer(
             ty,
             vx,
             vy,
+            scene: pos.scene,
             facing: pos.facing,
             moving: pos.moving,
             updatedAt: serverTimestamp(),
@@ -134,6 +138,7 @@ export function useFarmMultiplayer(
             ty,
             vx,
             vy,
+            scene: pos.scene,
             facing: pos.facing,
             moving: pos.moving,
             emote: bubble.emote,
@@ -281,7 +286,7 @@ export function useFarmMultiplayer(
     return () => unsub();
   }, [activeFarmUid, farmReady]);
 
-  // Sync farmer position + target/velocity updates from 60fps loop
+  // Sync farmer position + target/velocity + scene updates from 60fps loop
   const syncLocalMovement = useCallback(
     (
       x: number,
@@ -291,17 +296,19 @@ export function useFarmMultiplayer(
       tx: number,
       ty: number,
       vx: number,
-      vy: number
+      vy: number,
+      scene: FarmScene = 'exterior'
     ) => {
       const prev = lastPosRef.current;
       const stateChanged =
+        scene !== prev.scene ||
         moving !== prev.moving ||
         facing !== prev.facing ||
         Math.hypot(tx - prev.tx, ty - prev.ty) >= 8 ||
         Math.hypot(vx - prev.vx, vy - prev.vy) >= 35;
 
       const movedEnough = Math.hypot(x - prev.x, y - prev.y) >= 3;
-      lastPosRef.current = { x, y, tx, ty, vx, vy, facing, moving };
+      lastPosRef.current = { x, y, tx, ty, vx, vy, scene, facing, moving };
 
       if (!activeFarmUid) return;
       if (!stateChanged && !movedEnough) return;

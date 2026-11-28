@@ -345,7 +345,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'uid', 'username', 'displayName', 'avatarUrl', 'farmName',
           'coins', 'xp', 'level', 'plots', 'animals', 'buildings',
-          'inventory', 'missions', 'stats', 'createdAt', 'updatedAt'
+          'inventory', 'missions', 'stats', 'houseInterior', 'createdAt', 'updatedAt'
         ]) &&
         data.uid is string && data.uid == userId && isValidId(data.uid) &&
         data.username is string && data.username.size() >= 3 && data.username.size() <= 24 &&
@@ -364,6 +364,17 @@ service cloud.firestore {
         data.inventory is map && data.inventory.size() <= 30 &&
         data.missions is map && data.missions.size() <= 20 &&
         data.stats is map && data.stats.size() <= 15 &&
+        (!('houseInterior' in data) || (
+          data.houseInterior is map &&
+          data.houseInterior.size() <= 10 &&
+          data.houseInterior.wallpaper is string && data.houseInterior.wallpaper.size() <= 40 &&
+          data.houseInterior.floor is string && data.houseInterior.floor.size() <= 40 &&
+          data.houseInterior.ownedWallpapers is list && data.houseInterior.ownedWallpapers.size() <= 20 &&
+          data.houseInterior.ownedFloors is list && data.houseInterior.ownedFloors.size() <= 20 &&
+          data.houseInterior.ownedFurniture is map && data.houseInterior.ownedFurniture.size() <= 30 &&
+          data.houseInterior.placed is list && data.houseInterior.placed.size() <= 40 &&
+          (data.houseInterior.placed.size() == 0 || data.houseInterior.placed[0] is map)
+        )) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -412,7 +423,7 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'uid', 'farmHostUid', 'username', 'displayName', 'avatarUrl',
-          'x', 'y', 'tx', 'ty', 'vx', 'vy',
+          'x', 'y', 'tx', 'ty', 'vx', 'vy', 'scene',
           'facing', 'moving', 'emote', 'emoteAtMs',
           'lastMessage', 'lastMessageAtMs', 'updatedAt'
         ]) &&
@@ -427,6 +438,7 @@ service cloud.firestore {
         (!('ty' in data) || (data.ty is int && data.ty >= 0 && data.ty <= 450)) &&
         (!('vx' in data) || (data.vx is int && data.vx >= -300 && data.vx <= 300)) &&
         (!('vy' in data) || (data.vy is int && data.vy >= -300 && data.vy <= 300)) &&
+        (!('scene' in data) || data.scene in ['exterior', 'house']) &&
         data.facing in ['left', 'right'] &&
         data.moving is bool &&
         data.emote is string && data.emote.size() <= 20 &&

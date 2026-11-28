@@ -8,6 +8,7 @@ import {
   Backpack,
   Building2,
   Coins,
+  DoorOpen,
   Droplets,
   Gift,
   Hammer,
@@ -19,16 +20,19 @@ import {
   MessageSquare,
   Minimize2,
   Moon,
+  Paintbrush,
   PawPrint,
   Send,
   Shield,
   ShoppingBag,
+  Sofa,
   Sparkles,
   Sprout,
   Star,
   Sun,
   Sunset,
   Swords,
+  Trash2,
   Users,
   Volume2,
   VolumeX,
@@ -41,8 +45,21 @@ import {
   computeLevelState,
   CROP_CATALOG,
   FARM_MISSIONS,
+  FLOOR_CATALOG,
+  FURNITURE_CATALOG,
   getPlotProgress,
+  normalizeHouseInterior,
+  WALLPAPER_CATALOG,
 } from './catalog';
+import { FurnitureShopModal } from './FurnitureShopModal';
+import {
+  FLOOR_H,
+  FLOOR_Y,
+  HOUSE_DOOR_RECT,
+  renderHouseInterior,
+  ROOM_W,
+  ROOM_X,
+} from './houseInteriorArt';
 import {
   FarmerRenderState,
   FarmParticle,
@@ -61,7 +78,9 @@ import {
   BuildingType,
   CropId,
   FarmEmoteType,
+  FarmScene,
   FloatingPopup,
+  FurnitureId,
   ToolType,
 } from './types';
 import { useFarmMultiplayer } from './useFarmMultiplayer';
@@ -74,6 +93,7 @@ interface MaisMaisFarmGameProps {
 
 type ModalPanel =
   | 'shop'
+  | 'furniture'
   | 'inventory'
   | 'animals'
   | 'buildings'
@@ -117,6 +137,12 @@ export const MaisMaisFarmGame: React.FC<MaisMaisFarmGameProps> = ({
     attemptTheftOnFarm,
     sendGiftToPlayer,
     sendComplimentToPlayer,
+    buyOrEquipWallpaper,
+    buyOrEquipFloor,
+    buyFurniture,
+    placeFurniture,
+    movePlacedFurniture,
+    removePlacedFurniture,
     sendAllianceRequest,
     acceptAlliance,
     removeAlliance,
@@ -138,8 +164,12 @@ export const MaisMaisFarmGame: React.FC<MaisMaisFarmGameProps> = ({
   const [selectedSeed, setSelectedSeed] = useState<CropId>('wheat');
   const [activePanel, setActivePanel] = useState<ModalPanel>(null);
   const [visitingUid, setVisitingUid] = useState<string | null>(null);
+  const [scene, setScene] = useState<FarmScene>('exterior');
+  const [decorateMode, setDecorateMode] = useState<boolean>(false);
+  const [placingItemId, setPlacingItemId] = useState<FurnitureId | null>(null);
+  const [selectedPlacedId, setSelectedPlacedId] = useState<string | null>(null);
   const [dialogueMsg, setDialogueMsg] = useState<string | null>(
-    'Dica: toque em qualquer canteiro, animal, amigo online ou na Caixa de Vendas!'
+    'Dica: toque na Casa da Fazenda para entrar, decorar ou pegar o Mural grátis "OS MAIS MAIS"!'
   );
 
   const [selectedPlotIndex, setSelectedPlotIndex] = useState<number | null>(0);
@@ -168,6 +198,7 @@ export const MaisMaisFarmGame: React.FC<MaisMaisFarmGameProps> = ({
   const remoteRenderMapRef = useRef<Map<string, RemoteFarmerRenderState>>(new Map());
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
   const lastSeenChatCountRef = useRef<number>(0);
+  const hoverWorldPosRef = useRef<{ x: number; y: number } | null>(null);
   const worldScaleRef = useRef<{ scale: number; offsetX: number; offsetY: number }>({
     scale: 1,
     offsetX: 0,
@@ -206,6 +237,10 @@ export const MaisMaisFarmGame: React.FC<MaisMaisFarmGameProps> = ({
   const isVisitingRef = useRef(isVisiting);
   const isAlliedRef = useRef(isAlliedWithVisited);
   const unreadEventsCountRef = useRef(isVisiting ? 0 : incomingEvents.length);
+  const sceneRef = useRef<FarmScene>(scene);
+  const decorateModeRef = useRef<boolean>(decorateMode);
+  const placingItemIdRef = useRef<FurnitureId | null>(placingItemId);
+  const selectedPlacedIdRef = useRef<string | null>(selectedPlacedId);
   useEffect(() => {
     localSpeechRef.current = localSpeech;
     syncMovementRef.current = syncLocalMovement;
@@ -216,6 +251,10 @@ export const MaisMaisFarmGame: React.FC<MaisMaisFarmGameProps> = ({
     isVisitingRef.current = isVisiting;
     isAlliedRef.current = isAlliedWithVisited;
     unreadEventsCountRef.current = isVisiting ? 0 : incomingEvents.length;
+    sceneRef.current = scene;
+    decorateModeRef.current = decorateMode;
+    placingItemIdRef.current = placingItemId;
+    selectedPlacedIdRef.current = selectedPlacedId;
   }, [
     localSpeech,
     syncLocalMovement,
@@ -226,6 +265,10 @@ export const MaisMaisFarmGame: React.FC<MaisMaisFarmGameProps> = ({
     isVisiting,
     isAlliedWithVisited,
     incomingEvents.length,
+    scene,
+    decorateMode,
+    placingItemId,
+    selectedPlacedId,
   ]);
 
   useEffect(() => {
@@ -233,6 +276,10 @@ export const MaisMaisFarmGame: React.FC<MaisMaisFarmGameProps> = ({
     setSelectedRemoteUid(null);
     setUnreadChatCount(0);
     lastSeenChatCountRef.current = 0;
+    setScene('exterior');
+    setDecorateMode(false);
+    setPlacingItemId(null);
+    setSelectedPlacedId(null);
   }, [activeFarmUid]);
 
   useEffect(() => {
@@ -474,8 +521,42 @@ export const MaisMaisFarmGame: React.FC<MaisMaisFarmGameProps> = ({
     [isVisiting, activeFarm, collectAnimal, showToast, addPopup, spawnBurst]
   );
 
+  const enterHouse = useCallback(() => {
+    playFarmSfx('open');
+    walkTargetRef.current = null;
+    farmerRef.current.x = 320;
+    farmerRef.current.y = 290;
+    farmerRef.current.moving = false;
+    setSelectedPlotIndex(null);
+    setSelectedAnimalId(null);
+    setSelectedRemoteUid(null);
+    setScene('house');
+    showToast(
+      isVisiting
+        ? `Você entrou na casa de ${activeFarm?.displayName || 'seu amigo'}!`
+        : 'Dentro da sua casa! Abra "Móveis" ou "Decorar" para deixar com a sua cara.'
+    );
+  }, [isVisiting, activeFarm?.displayName, showToast]);
+
+  const exitHouse = useCallback(() => {
+    playFarmSfx('open');
+    walkTargetRef.current = null;
+    farmerRef.current.x = 115;
+    farmerRef.current.y = 152;
+    farmerRef.current.moving = false;
+    setDecorateMode(false);
+    setPlacingItemId(null);
+    setSelectedPlacedId(null);
+    setSelectedRemoteUid(null);
+    setScene('exterior');
+  }, []);
+
   const interactWithHotspot = useCallback(
     (id: WorldHotspotId) => {
+      if (id === 'farmhouse') {
+        enterHouse();
+        return;
+      }
       playFarmSfx('open');
       if (id === 'shipping_bin') {
         setActivePanel('inventory');
@@ -483,28 +564,36 @@ export const MaisMaisFarmGame: React.FC<MaisMaisFarmGameProps> = ({
         setActivePanel('missions');
       } else if (id === 'mailbox') {
         setActivePanel('mailbox');
-      } else if (id === 'farmhouse') {
-        const harvested = myFarm?.stats.harvested ?? 0;
-        const planted = myFarm?.stats.planted ?? 0;
-        showToast(
-          `${myFarm?.farmName || 'Sua Casa'}: ${planted} sementes plantadas e ${harvested} colheitas feitas!`
-        );
       }
     },
-    [myFarm, showToast]
+    [enterHouse]
   );
 
   // Refs to latest handlers for 60fps arrival callbacks
   const interactPlotRef = useRef(interactWithPlot);
   const interactAnimalRef = useRef(interactWithAnimal);
   const interactHotspotRef = useRef(interactWithHotspot);
+  const exitHouseRef = useRef(exitHouse);
   useEffect(() => {
     interactPlotRef.current = interactWithPlot;
     interactAnimalRef.current = interactWithAnimal;
     interactHotspotRef.current = interactWithHotspot;
-  }, [interactWithPlot, interactAnimalRef, interactHotspotRef, interactWithAnimal, interactWithHotspot]);
+    exitHouseRef.current = exitHouse;
+  }, [interactWithPlot, interactAnimalRef, interactHotspotRef, interactWithAnimal, interactWithHotspot, exitHouse]);
 
   const triggerFarmerAction = useCallback(() => {
+    if (scene === 'house') {
+      if (
+        farmerRef.current.x >= HOUSE_DOOR_RECT.x - 10 &&
+        farmerRef.current.x <= HOUSE_DOOR_RECT.x + HOUSE_DOOR_RECT.w + 10 &&
+        farmerRef.current.y >= HOUSE_DOOR_RECT.y - 24
+      ) {
+        exitHouse();
+      } else if (!isVisiting) {
+        setDecorateMode((prev) => !prev);
+      }
+      return;
+    }
     if (selectedAnimalId) {
       interactWithAnimal(selectedAnimalId);
       return;
@@ -512,7 +601,7 @@ export const MaisMaisFarmGame: React.FC<MaisMaisFarmGameProps> = ({
     if (selectedPlotIndex !== null) {
       interactWithPlot(selectedPlotIndex);
     }
-  }, [selectedAnimalId, selectedPlotIndex, interactWithAnimal, interactWithPlot]);
+  }, [scene, exitHouse, isVisiting, selectedAnimalId, selectedPlotIndex, interactWithAnimal, interactWithPlot]);
 
   // Keyboard controls (WASD / Arrows + Space/Enter/E + 1-4 tools + 5-0 seeds + Escape)
   const ownedSeeds = useMemo(
@@ -596,6 +685,12 @@ export const MaisMaisFarmGame: React.FC<MaisMaisFarmGameProps> = ({
         if (keys['d'] || keys['arrowright']) dx += 1;
 
         const farmer = farmerRef.current;
+        const currentScene = sceneRef.current;
+        const minX = currentScene === 'house' ? ROOM_X + 16 : 58;
+        const maxX = currentScene === 'house' ? ROOM_X + ROOM_W - 16 : WORLD_W - 24;
+        const minY = currentScene === 'house' ? FLOOR_Y + 18 : 134;
+        const maxY = currentScene === 'house' ? FLOOR_Y + FLOOR_H - 6 : WORLD_H - 20;
+
         let moveVx = 0;
         let moveVy = 0;
         let targetX = farmer.x;
@@ -608,53 +703,64 @@ export const MaisMaisFarmGame: React.FC<MaisMaisFarmGameProps> = ({
           const speed = 158;
           moveVx = (dx / mag) * speed;
           moveVy = (dy / mag) * speed;
-          farmer.x = Math.max(58, Math.min(WORLD_W - 24, farmer.x + moveVx * dt));
-          farmer.y = Math.max(134, Math.min(WORLD_H - 20, farmer.y + moveVy * dt));
-          targetX = Math.max(58, Math.min(WORLD_W - 24, farmer.x + moveVx * 0.25));
-          targetY = Math.max(134, Math.min(WORLD_H - 20, farmer.y + moveVy * 0.25));
+          farmer.x = Math.max(minX, Math.min(maxX, farmer.x + moveVx * dt));
+          farmer.y = Math.max(minY, Math.min(maxY, farmer.y + moveVy * dt));
+          targetX = Math.max(minX, Math.min(maxX, farmer.x + moveVx * 0.25));
+          targetY = Math.max(minY, Math.min(maxY, farmer.y + moveVy * 0.25));
           if (dx < 0) farmer.facing = 'left';
           if (dx > 0) farmer.facing = 'right';
           farmer.moving = true;
           farmer.actionTick += 1;
 
-          let bestPlot: number | null = null;
-          let bestPlotDist = 48;
-          farmNow.plots.forEach((_, idx) => {
-            const r = getPlotRect(idx);
-            const dist = Math.hypot(farmer.x - r.cx, farmer.y - r.cy);
-            if (dist < bestPlotDist) {
-              bestPlotDist = dist;
-              bestPlot = idx;
+          if (currentScene === 'house') {
+            // Walk onto exit doormat to step outside
+            if (
+              farmer.x >= HOUSE_DOOR_RECT.x &&
+              farmer.x <= HOUSE_DOOR_RECT.x + HOUSE_DOOR_RECT.w &&
+              farmer.y >= HOUSE_DOOR_RECT.y - 2
+            ) {
+              exitHouseRef.current();
             }
-          });
+          } else {
+            let bestPlot: number | null = null;
+            let bestPlotDist = 48;
+            farmNow.plots.forEach((_, idx) => {
+              const r = getPlotRect(idx);
+              const dist = Math.hypot(farmer.x - r.cx, farmer.y - r.cy);
+              if (dist < bestPlotDist) {
+                bestPlotDist = dist;
+                bestPlot = idx;
+              }
+            });
 
-          let bestAnimal: string | null = null;
-          let bestAnimalDist = 44;
-          farmNow.animals.forEach((a) => {
-            const dist = Math.hypot(farmer.x - a.x, farmer.y - a.y);
-            if (dist < bestAnimalDist) {
-              bestAnimalDist = dist;
-              bestAnimal = a.id;
-            }
-          });
+            let bestAnimal: string | null = null;
+            let bestAnimalDist = 44;
+            farmNow.animals.forEach((a) => {
+              const dist = Math.hypot(farmer.x - a.x, farmer.y - a.y);
+              if (dist < bestAnimalDist) {
+                bestAnimalDist = dist;
+                bestAnimal = a.id;
+              }
+            });
 
-          if (bestAnimal && bestAnimalDist < bestPlotDist) {
-            if (selectedAnimalIdRef.current !== bestAnimal) {
-              selectedAnimalIdRef.current = bestAnimal;
-              setSelectedAnimalId(bestAnimal);
-            }
-            if (selectedPlotIndexRef.current !== null) {
-              selectedPlotIndexRef.current = null;
-              setSelectedPlotIndex(null);
-            }
-          } else if (bestPlot !== null) {
-            if (selectedPlotIndexRef.current !== bestPlot) {
-              selectedPlotIndexRef.current = bestPlot;
-              setSelectedPlotIndex(bestPlot);
-            }
-            if (selectedAnimalIdRef.current !== null) {
-              selectedAnimalIdRef.current = null;
-              setSelectedAnimalId(null);
+            if (bestAnimal && bestAnimalDist < bestPlotDist) {
+              if (selectedAnimalIdRef.current !== bestAnimal) {
+                selectedAnimalIdRef.current = bestAnimal;
+                setSelectedAnimalId(bestAnimal);
+              }
+              if (selectedPlotIndexRef.current !== null) {
+                selectedPlotIndexRef.current = null;
+                setSelectedPlotIndex(null);
+              }
+            } else if (bestPlot !== null) {
+              if (selectedPlotIndexRef.current !== bestPlot) {
+                selectedPlotIndexRef.current = bestPlot;
+                setSelectedPlotIndex(bestPlot);
+              }
+              if (selectedAnimalIdRef.current !== null) {
+                selectedAnimalIdRef.current = null;
+                setSelectedAnimalId(null);
+              }
             }
           }
         } else if (walkTargetRef.current) {
@@ -677,6 +783,8 @@ export const MaisMaisFarmGame: React.FC<MaisMaisFarmGameProps> = ({
               void interactAnimalRef.current(wt.id);
             } else if (wt.kind === 'hotspot') {
               interactHotspotRef.current(wt.id);
+            } else if (currentScene === 'house' && wt.y >= HOUSE_DOOR_RECT.y - 12 && Math.abs(wt.x - HOUSE_DOOR_RECT.cx) <= 40) {
+              exitHouseRef.current();
             }
           } else {
             moveVx = (tdx / dist) * speed;
@@ -706,13 +814,15 @@ export const MaisMaisFarmGame: React.FC<MaisMaisFarmGameProps> = ({
           targetX,
           targetY,
           moveVx,
-          moveVy
+          moveVy,
+          currentScene
         );
 
-        // Real-time Dead-Reckoning + Target Prediction for online remote players
+        // Real-time Dead-Reckoning + Target Prediction for online remote players in the same scene
         const rMap = remoteRenderMapRef.current;
         const activeRemoteUids = new Set<string>();
         for (const rp of liveRemotePlayersRef.current) {
+          if ((rp.scene || 'exterior') !== currentScene) continue;
           activeRemoteUids.add(rp.uid);
           const existing = rMap.get(rp.uid);
           const isHost = rp.uid === farmNow.uid;
@@ -725,8 +835,8 @@ export const MaisMaisFarmGame: React.FC<MaisMaisFarmGameProps> = ({
           let predictedY = rp.y;
           if (rp.moving) {
             if (rvx !== 0 || rvy !== 0) {
-              predictedX = Math.max(58, Math.min(WORLD_W - 24, rp.x + rvx * elapsedSincePacket));
-              predictedY = Math.max(134, Math.min(WORLD_H - 20, rp.y + rvy * elapsedSincePacket));
+              predictedX = Math.max(minX, Math.min(maxX, rp.x + rvx * elapsedSincePacket));
+              predictedY = Math.max(minY, Math.min(maxY, rp.y + rvy * elapsedSincePacket));
             } else if (rp.tx !== undefined && rp.ty !== undefined) {
               const tdx = rp.tx - rp.x;
               const tdy = rp.ty - rp.y;
@@ -755,11 +865,10 @@ export const MaisMaisFarmGame: React.FC<MaisMaisFarmGameProps> = ({
               lastMessageAtMs: rp.lastMessageAtMs || 0,
             });
           } else {
-            // Advance smoothly along velocity/target first, then blend gently toward predicted server pos
             if (rp.moving) {
               if (rvx !== 0 || rvy !== 0) {
-                existing.x = Math.max(58, Math.min(WORLD_W - 24, existing.x + rvx * dt));
-                existing.y = Math.max(134, Math.min(WORLD_H - 20, existing.y + rvy * dt));
+                existing.x = Math.max(minX, Math.min(maxX, existing.x + rvx * dt));
+                existing.y = Math.max(minY, Math.min(maxY, existing.y + rvy * dt));
               } else if (rp.tx !== undefined && rp.ty !== undefined) {
                 const tdx = rp.tx - existing.x;
                 const tdy = rp.ty - existing.y;
@@ -776,7 +885,6 @@ export const MaisMaisFarmGame: React.FC<MaisMaisFarmGameProps> = ({
             const errY = predictedY - existing.y;
             const errDist = Math.hypot(errX, errY);
             if (errDist > 120) {
-              // Snap huge teleports immediately (e.g. tab resume)
               existing.x = predictedX;
               existing.y = predictedY;
             } else {
@@ -812,7 +920,7 @@ export const MaisMaisFarmGame: React.FC<MaisMaisFarmGameProps> = ({
         const ctx = canvas.getContext('2d');
         if (ctx) {
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-          ctx.fillStyle = '#4B9B3F';
+          ctx.fillStyle = currentScene === 'house' ? '#1E1108' : '#4B9B3F';
           ctx.fillRect(0, 0, bw, bh);
 
           const scale = Math.min(bw / WORLD_W, bh / WORLD_H);
@@ -824,22 +932,39 @@ export const MaisMaisFarmGame: React.FC<MaisMaisFarmGameProps> = ({
           ctx.translate(offsetX, offsetY);
           ctx.scale(scale, scale);
 
-          renderFarmWorld(ctx, {
-            plots: farmNow.plots,
-            animals: farmNow.animals,
-            buildings: farmNow.buildings,
-            farmer: farmerRef.current,
-            remotePlayers: Array.from(rMap.values()),
-            selectedRemoteUid: selectedRemoteUidRef.current,
-            selectedPlotIndex: selectedPlotIndexRef.current,
-            selectedAnimalId: selectedAnimalIdRef.current,
-            popups: popupsRef.current,
-            particles: particlesRef.current,
-            nowMs,
-            isVisiting: isVisitingRef.current,
-            hasAllianceWithHost: isAlliedRef.current,
-            unreadEventsCount: unreadEventsCountRef.current,
-          });
+          if (currentScene === 'house') {
+            renderHouseInterior(ctx, {
+              interior: normalizeHouseInterior(farmNow.houseInterior),
+              farmName: farmNow.farmName,
+              farmer: farmerRef.current,
+              remotePlayers: Array.from(rMap.values()),
+              selectedRemoteUid: selectedRemoteUidRef.current,
+              decorateMode: decorateModeRef.current && !isVisitingRef.current,
+              placingItemId: placingItemIdRef.current,
+              selectedPlacedId: selectedPlacedIdRef.current,
+              hoverWorldPos: hoverWorldPosRef.current,
+              popups: popupsRef.current,
+              particles: particlesRef.current,
+              nowMs,
+            });
+          } else {
+            renderFarmWorld(ctx, {
+              plots: farmNow.plots,
+              animals: farmNow.animals,
+              buildings: farmNow.buildings,
+              farmer: farmerRef.current,
+              remotePlayers: Array.from(rMap.values()),
+              selectedRemoteUid: selectedRemoteUidRef.current,
+              selectedPlotIndex: selectedPlotIndexRef.current,
+              selectedAnimalId: selectedAnimalIdRef.current,
+              popups: popupsRef.current,
+              particles: particlesRef.current,
+              nowMs,
+              isVisiting: isVisitingRef.current,
+              hasAllianceWithHost: isAlliedRef.current,
+              unreadEventsCount: unreadEventsCountRef.current,
+            });
+          }
           ctx.restore();
         }
       }
@@ -851,13 +976,110 @@ export const MaisMaisFarmGame: React.FC<MaisMaisFarmGameProps> = ({
     return () => cancelAnimationFrame(rafId);
   }, [hasActiveFarm]);
 
-  // Direct pointer/touch interaction on Canvas -> tap players, animals, plots, or walk smoothly!
+  const handleCanvasPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!canvasRef.current || scene !== 'house' || !decorateMode) {
+      hoverWorldPosRef.current = null;
+      return;
+    }
+    const rect = canvasRef.current.getBoundingClientRect();
+    const { scale, offsetX, offsetY } = worldScaleRef.current;
+    hoverWorldPosRef.current = {
+      x: (e.clientX - rect.left - offsetX) / scale,
+      y: (e.clientY - rect.top - offsetY) / scale,
+    };
+  };
+
+  // Direct pointer/touch interaction on Canvas -> decorate, tap players, animals, plots, or walk smoothly!
   const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (!activeFarm || !canvasRef.current) return;
     const rect = canvasRef.current.getBoundingClientRect();
     const { scale, offsetX, offsetY } = worldScaleRef.current;
     const wx = (e.clientX - rect.left - offsetX) / scale;
     const wy = (e.clientY - rect.top - offsetY) / scale;
+
+    if (scene === 'house') {
+      // Decorator Mode inside own house
+      if (decorateMode && !isVisiting) {
+        const snapX = Math.round(wx / 12) * 12;
+        const snapY = Math.round(wy / 12) * 12;
+        const interior = normalizeHouseInterior(activeFarm.houseInterior);
+
+        if (placingItemId) {
+          void placeFurniture(placingItemId, snapX, snapY).then((res) => {
+            showToast(res.message);
+            if (res.ok) {
+              spawnBurst(snapX, snapY, ['#FEF08A', '#38BDF8', '#4ADE80'], 10, 40);
+              const owned = interior.ownedFurniture[placingItemId] || 0;
+              const alreadyPlaced = interior.placed.filter((p) => p.itemId === placingItemId).length;
+              if (alreadyPlaced + 1 >= owned) {
+                setPlacingItemId(null);
+              }
+            }
+          });
+          return;
+        }
+
+        // Check if user tapped an existing placed item (floor/wall first, then rugs)
+        const hitPlaced = [...interior.placed]
+          .reverse()
+          .find((p) => {
+            const def = FURNITURE_CATALOG[p.itemId];
+            if (!def) return false;
+            return Math.abs(wx - p.x) <= def.w / 2 + 6 && Math.abs(wy - p.y) <= def.h / 2 + 6;
+          });
+
+        if (hitPlaced) {
+          playFarmSfx('click');
+          setSelectedPlacedId(hitPlaced.id === selectedPlacedId ? null : hitPlaced.id);
+          return;
+        }
+
+        if (selectedPlacedId) {
+          void movePlacedFurniture(selectedPlacedId, snapX, snapY).then((res) => {
+            showToast(res.message);
+            if (res.ok) {
+              spawnBurst(snapX, snapY, ['#FEF08A', '#38BDF8'], 8, 35);
+              setSelectedPlacedId(null);
+            }
+          });
+          return;
+        }
+        return;
+      }
+
+      // Check live remote players inside the house
+      for (const remote of remoteRenderMapRef.current.values()) {
+        if (Math.hypot(wx - remote.x, wy - (remote.y - 4)) <= 24) {
+          playFarmSfx('click');
+          setSelectedRemoteUid(remote.uid);
+          return;
+        }
+      }
+      setSelectedRemoteUid(null);
+
+      // Check Exit Doormat
+      if (
+        wx >= HOUSE_DOOR_RECT.x - 6 &&
+        wx <= HOUSE_DOOR_RECT.x + HOUSE_DOOR_RECT.w + 6 &&
+        wy >= HOUSE_DOOR_RECT.y - 8 &&
+        wy <= HOUSE_DOOR_RECT.y + HOUSE_DOOR_RECT.h + 10
+      ) {
+        if (Math.hypot(farmerRef.current.x - HOUSE_DOOR_RECT.cx, farmerRef.current.y - HOUSE_DOOR_RECT.cy) <= 32) {
+          exitHouse();
+        } else {
+          walkTargetRef.current = { kind: 'point', x: HOUSE_DOOR_RECT.cx, y: HOUSE_DOOR_RECT.cy - 6 };
+        }
+        return;
+      }
+
+      // Walk smoothly inside the room floor
+      walkTargetRef.current = {
+        kind: 'point',
+        x: Math.max(ROOM_X + 16, Math.min(ROOM_X + ROOM_W - 16, wx)),
+        y: Math.max(FLOOR_Y + 18, Math.min(FLOOR_Y + FLOOR_H - 6, wy)),
+      };
+      return;
+    }
 
     // 0. Check live remote players on the farm
     for (const remote of remoteRenderMapRef.current.values()) {
@@ -904,9 +1126,9 @@ export const MaisMaisFarmGame: React.FC<MaisMaisFarmGameProps> = ({
       }
     }
 
-    // 3. Check courtyard hotspots (Shipping Bin, Notice Board, Mailbox, Farmhouse)
+    // 3. Check courtyard hotspots (Farmhouse works even while visiting so you can tour a friend's interior!)
     const hs = getHotspotAt(wx, wy);
-    if (hs && !isVisiting) {
+    if (hs && (!isVisiting || hs.id === 'farmhouse')) {
       if (Math.hypot(farmerRef.current.x - hs.walkX, farmerRef.current.y - hs.walkY) <= 34) {
         interactWithHotspot(hs.id);
       } else {
@@ -1008,6 +1230,7 @@ export const MaisMaisFarmGame: React.FC<MaisMaisFarmGameProps> = ({
     badge?: number;
   }> = [
     { key: 'shop', label: 'Loja', icon: <ShoppingBag className="w-4 h-4" /> },
+    { key: 'furniture', label: 'Móveis', icon: <Sofa className="w-4 h-4" /> },
     { key: 'inventory', label: 'Bolsa', icon: <Backpack className="w-4 h-4" /> },
     { key: 'animals', label: 'Animais', icon: <PawPrint className="w-4 h-4" /> },
     { key: 'buildings', label: 'Construir', icon: <Building2 className="w-4 h-4" /> },
@@ -1025,6 +1248,18 @@ export const MaisMaisFarmGame: React.FC<MaisMaisFarmGameProps> = ({
       badge: incomingEvents.length,
     },
   ];
+
+  const myInterior = normalizeHouseInterior(myFarm.houseInterior);
+  const availableFurnitureToPlace = (Object.keys(FURNITURE_CATALOG) as FurnitureId[])
+    .map((fid) => {
+      const owned = myInterior.ownedFurniture[fid] || 0;
+      const placedCount = myInterior.placed.filter((p) => p.itemId === fid).length;
+      return { def: FURNITURE_CATALOG[fid], available: Math.max(0, owned - placedCount) };
+    })
+    .filter((entry) => entry.available > 0);
+  const selectedPlacedItem = selectedPlacedId
+    ? myInterior.placed.find((p) => p.id === selectedPlacedId) || null
+    : null;
 
   const toolsList: Array<{ id: ToolType; label: string; keyHint: string; icon: React.ReactNode }> = [
     { id: 'hand', label: 'Mão', keyHint: '1', icon: <Hand className="w-4 h-4" /> },
@@ -1160,21 +1395,65 @@ export const MaisMaisFarmGame: React.FC<MaisMaisFarmGameProps> = ({
         {/* Full Pixel-Art Valley Viewport */}
         <div
           ref={canvasBoxRef}
-          className="flex-1 min-w-0 min-h-0 relative bg-[#4B9B3F] overflow-hidden"
+          className={`flex-1 min-w-0 min-h-0 relative overflow-hidden ${
+            scene === 'house' ? 'bg-[#1E1108]' : 'bg-[#4B9B3F]'
+          }`}
         >
           <canvas
             ref={canvasRef}
             onPointerDown={handleCanvasPointerDown}
+            onPointerMove={handleCanvasPointerMove}
             className="w-full h-full block touch-none cursor-pointer"
           />
 
-          {/* Online Players Strip + Quick Emotes + Live Chat Button */}
+          {/* Online Players Strip + House Controls + Quick Emotes + Live Chat Button */}
           <div className="absolute top-2.5 left-2.5 z-20 flex flex-col items-start gap-1.5 max-w-[78%] sm:max-w-[65%]">
             <div className="flex items-center gap-1.5 flex-wrap">
               <div className="px-2.5 py-1 rounded-xl bg-[#3A1B08]/90 border-2 border-[#D99B52] text-[11px] font-bold text-[#FEF08A] flex items-center gap-1.5 shadow">
                 <span className="w-2 h-2 rounded-full bg-[#4ADE80] animate-pulse" />
                 <span>Online ({1 + remotePlayers.length})</span>
               </div>
+
+              {scene === 'house' ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={exitHouse}
+                    className="px-2.5 py-1 rounded-xl bg-[#B91C1C] hover:bg-[#DC2626] border-2 border-[#7F1D1D] text-white text-xs font-bold flex items-center gap-1 shadow cursor-pointer"
+                  >
+                    <DoorOpen className="w-3.5 h-3.5" />
+                    <span>Sair da Casa</span>
+                  </button>
+                  {!isVisiting && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playFarmSfx('click');
+                        setDecorateMode((prev) => !prev);
+                        setPlacingItemId(null);
+                        setSelectedPlacedId(null);
+                      }}
+                      className={`px-2.5 py-1 rounded-xl border-2 text-xs font-bold flex items-center gap-1 shadow cursor-pointer ${
+                        decorateMode
+                          ? 'bg-[#16A34A] border-[#14532D] text-white'
+                          : 'bg-[#FACC15] hover:bg-[#FDE047] border-[#78350F] text-[#451A03]'
+                      }`}
+                    >
+                      <Paintbrush className="w-3.5 h-3.5" />
+                      <span>{decorateMode ? 'Concluir' : 'Decorar'}</span>
+                    </button>
+                  )}
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={enterHouse}
+                  className="px-2.5 py-1 rounded-xl bg-[#D97706] hover:bg-[#B45309] border-2 border-[#451A03] text-white text-xs font-bold flex items-center gap-1 shadow cursor-pointer"
+                >
+                  <DoorOpen className="w-3.5 h-3.5" />
+                  <span>{isVisiting ? 'Ver Casa' : 'Entrar na Casa'}</span>
+                </button>
+              )}
 
               <button
                 type="button"
@@ -1218,6 +1497,7 @@ export const MaisMaisFarmGame: React.FC<MaisMaisFarmGameProps> = ({
                 {remotePlayers.map((rp) => {
                   const isHost = rp.uid === activeFarm.uid;
                   const active = selectedRemoteUid === rp.uid;
+                  const inHouse = (rp.scene || 'exterior') === 'house';
                   return (
                     <button
                       key={rp.uid}
@@ -1240,7 +1520,7 @@ export const MaisMaisFarmGame: React.FC<MaisMaisFarmGameProps> = ({
                       />
                       <span className="truncate max-w-[90px]">{rp.displayName.split(' ')[0]}</span>
                       <span className="text-[9px] uppercase font-mono px-1 rounded bg-[#E5C997] text-[#78350F]">
-                        {isHost ? 'Dono' : 'Visita'}
+                        {isHost ? 'Dono' : 'Visita'}{inHouse ? ' · Casa' : ''}
                       </span>
                     </button>
                   );
@@ -1615,75 +1895,225 @@ export const MaisMaisFarmGame: React.FC<MaisMaisFarmGameProps> = ({
             </div>
           )}
 
-          {/* Authentic Stardew Valley Wooden Bottom Hotbar (Landscape & Desktop) */}
-          {!isPortrait && (
-            <div className="absolute bottom-2.5 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 bg-[#7C441E]/95 border-2 border-[#3A1B08] p-1.5 rounded-2xl shadow-2xl max-w-[96%] overflow-x-auto">
-              {toolsList.map((t) => {
-                const active = activeTool === t.id;
-                return (
+          {/* Authentic Stardew Valley Wooden Bottom Hotbar OR House Decorator Tray (Landscape & Desktop) */}
+          {!isPortrait && scene === 'house' && decorateMode && !isVisiting ? (
+            <div className="absolute bottom-2.5 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-1.5 max-w-[96%]">
+              {(placingItemId || selectedPlacedItem) && (
+                <div className="px-3 py-1.5 rounded-xl bg-[#FFF5DC] border-2 border-[#5C3317] text-[#451A03] text-xs font-bold flex items-center gap-2 shadow-lg">
+                  {placingItemId ? (
+                    <>
+                      <span>Toque no cômodo para posicionar: {FURNITURE_CATALOG[placingItemId].name}</span>
+                      <button
+                        type="button"
+                        onClick={() => setPlacingItemId(null)}
+                        className="px-2 py-0.5 rounded-lg bg-[#E5C997] hover:bg-[#D4A15E] text-[11px] cursor-pointer"
+                      >
+                        Cancelar
+                      </button>
+                    </>
+                  ) : selectedPlacedItem ? (
+                    <>
+                      <span>{FURNITURE_CATALOG[selectedPlacedItem.itemId].name} · Toque no cômodo para mover</span>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const res = await removePlacedFurniture(selectedPlacedItem.id);
+                          showToast(res.message);
+                          setSelectedPlacedId(null);
+                        }}
+                        className="px-2 py-0.5 rounded-lg bg-[#DC2626] hover:bg-[#B91C1C] text-white text-[11px] flex items-center gap-1 cursor-pointer"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        <span>Guardar</span>
+                      </button>
+                    </>
+                  ) : null}
+                </div>
+              )}
+
+              <div className="flex items-center gap-1.5 bg-[#7C441E]/95 border-2 border-[#3A1B08] p-1.5 rounded-2xl shadow-2xl max-w-full overflow-x-auto">
+                <button
+                  type="button"
+                  onClick={() => {
+                    playFarmSfx('open');
+                    setActivePanel('furniture');
+                  }}
+                  className="px-2.5 py-1.5 rounded-xl bg-[#0066FF] hover:bg-[#0047CC] border-2 border-[#1E3A8A] text-white text-xs font-bold flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Sofa className="w-3.5 h-3.5" />
+                  <span>+ Loja</span>
+                </button>
+
+                {myInterior.ownedWallpapers.map((wid) => (
                   <button
-                    key={t.id}
+                    key={wid}
                     type="button"
-                    onClick={() => {
-                      playFarmSfx('click');
-                      setActiveTool(t.id);
-                    }}
-                    title={`${t.label} (${t.keyHint})`}
-                    className={`relative px-2.5 py-1.5 rounded-xl flex items-center gap-1.5 text-xs font-bold cursor-pointer whitespace-nowrap shrink-0 border-2 transition-transform ${
-                      active
-                        ? 'bg-[#FFF5DC] border-[#FACC15] text-[#451A03] -translate-y-0.5 shadow'
-                        : 'bg-[#F8E2B4]/85 border-[#5C3317] text-[#5C3317] hover:bg-[#FFF5DC]'
+                    onClick={async () => showToast((await buyOrEquipWallpaper(wid)).message)}
+                    className={`px-2 py-1.5 rounded-xl border-2 text-[11px] font-bold whitespace-nowrap shrink-0 cursor-pointer ${
+                      myInterior.wallpaper === wid
+                        ? 'bg-[#FFF5DC] border-[#38BDF8] text-[#0B1730]'
+                        : 'bg-[#F8E2B4]/85 border-[#5C3317] text-[#451A03]'
                     }`}
                   >
-                    <span className="text-[10px] font-mono opacity-65">{t.keyHint}</span>
-                    {t.icon}
-                    <span className="hidden sm:inline">{t.label}</span>
+                    🎨 {WALLPAPER_CATALOG[wid].name.split(' ')[0]}
                   </button>
-                );
-              })}
+                ))}
 
-              <div className="w-0.5 h-7 bg-[#3A1B08]/50 mx-0.5 shrink-0" />
-
-              {ownedSeeds.slice(0, 6).map((cid, idx) => {
-                const def = CROP_CATALOG[cid];
-                const count = myFarm.inventory[`seed_${cid}`] || 0;
-                const active = activeTool === 'seed' && selectedSeed === cid;
-                const keyNum = idx === 5 ? '0' : String(idx + 5);
-                return (
+                {myInterior.ownedFloors.map((fid) => (
                   <button
-                    key={cid}
+                    key={fid}
                     type="button"
-                    onClick={() => {
-                      playFarmSfx('click');
-                      setSelectedSeed(cid);
-                      setActiveTool('seed');
-                    }}
-                    title={`${def.name} (${keyNum})`}
-                    className={`relative px-2.5 py-1.5 rounded-xl flex items-center gap-1.5 text-xs font-bold cursor-pointer whitespace-nowrap shrink-0 border-2 transition-transform ${
-                      active
-                        ? 'bg-[#FFF5DC] border-[#16A34A] text-[#14532D] -translate-y-0.5 shadow'
-                        : 'bg-[#F8E2B4]/85 border-[#5C3317] text-[#451A03] hover:bg-[#FFF5DC]'
+                    onClick={async () => showToast((await buyOrEquipFloor(fid)).message)}
+                    className={`px-2 py-1.5 rounded-xl border-2 text-[11px] font-bold whitespace-nowrap shrink-0 cursor-pointer ${
+                      myInterior.floor === fid
+                        ? 'bg-[#FFF5DC] border-[#FACC15] text-[#451A03]'
+                        : 'bg-[#F8E2B4]/85 border-[#5C3317] text-[#451A03]'
                     }`}
                   >
-                    <span
-                      className="w-2.5 h-2.5 rounded-full border border-[#451A03]/40 shrink-0"
-                      style={{ backgroundColor: def.colorPrimary }}
-                    />
-                    <span className="hidden md:inline">{def.name.split(' ')[0]}</span>
-                    <span className="font-mono text-[11px] text-[#9A3412]">x{count}</span>
+                    🪵 {FLOOR_CATALOG[fid].name.split(' ')[0]}
                   </button>
-                );
-              })}
+                ))}
 
-              <button
-                type="button"
-                onClick={triggerFarmerAction}
-                className="px-3 py-1.5 rounded-xl bg-[#16A34A] hover:bg-[#15803D] border-2 border-[#14532D] text-white text-xs font-bold cursor-pointer whitespace-nowrap shrink-0"
-              >
-                {primaryActionLabel} (Espaço)
-              </button>
+                <div className="w-0.5 h-6 bg-[#3A1B08]/50 mx-0.5 shrink-0" />
+
+                {availableFurnitureToPlace.length === 0 ? (
+                  <span className="text-[11px] text-[#FDE68A] px-2 whitespace-nowrap">
+                    Toque em um móvel no quarto para mover ou compre mais na Loja!
+                  </span>
+                ) : (
+                  availableFurnitureToPlace.map(({ def, available }) => {
+                    const active = placingItemId === def.id;
+                    return (
+                      <button
+                        key={def.id}
+                        type="button"
+                        onClick={() => {
+                          playFarmSfx('click');
+                          setSelectedPlacedId(null);
+                          setPlacingItemId(active ? null : def.id);
+                        }}
+                        className={`px-2.5 py-1.5 rounded-xl border-2 text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer ${
+                          active
+                            ? 'bg-[#FEF08A] border-[#16A34A] text-[#14532D]'
+                            : 'bg-[#FFF7E2] border-[#5C3317] text-[#451A03]'
+                        }`}
+                      >
+                        {def.name.split(' ')[0]} (x{available})
+                      </button>
+                    );
+                  })
+                )}
+              </div>
             </div>
-          )}
+          ) : !isPortrait ? (
+            <div className="absolute bottom-2.5 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 bg-[#7C441E]/95 border-2 border-[#3A1B08] p-1.5 rounded-2xl shadow-2xl max-w-[96%] overflow-x-auto">
+              {scene === 'house' ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={exitHouse}
+                    className="px-3 py-1.5 rounded-xl bg-[#B91C1C] hover:bg-[#DC2626] border-2 border-[#7F1D1D] text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  >
+                    <DoorOpen className="w-4 h-4" />
+                    <span>Sair para o Pátio</span>
+                  </button>
+                  {!isVisiting && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playFarmSfx('open');
+                          setActivePanel('furniture');
+                        }}
+                        className="px-3 py-1.5 rounded-xl bg-[#0066FF] hover:bg-[#0047CC] border-2 border-[#1E3A8A] text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                      >
+                        <Sofa className="w-4 h-4" />
+                        <span>Loja de Móveis</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playFarmSfx('click');
+                          setDecorateMode(true);
+                        }}
+                        className="px-3 py-1.5 rounded-xl bg-[#FACC15] hover:bg-[#FDE047] border-2 border-[#78350F] text-[#451A03] text-xs font-bold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                      >
+                        <Paintbrush className="w-4 h-4" />
+                        <span>Decorar Casa</span>
+                      </button>
+                    </>
+                  )}
+                </>
+              ) : (
+                <>
+                  {toolsList.map((t) => {
+                    const active = activeTool === t.id;
+                    return (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => {
+                          playFarmSfx('click');
+                          setActiveTool(t.id);
+                        }}
+                        title={`${t.label} (${t.keyHint})`}
+                        className={`relative px-2.5 py-1.5 rounded-xl flex items-center gap-1.5 text-xs font-bold cursor-pointer whitespace-nowrap shrink-0 border-2 transition-transform ${
+                          active
+                            ? 'bg-[#FFF5DC] border-[#FACC15] text-[#451A03] -translate-y-0.5 shadow'
+                            : 'bg-[#F8E2B4]/85 border-[#5C3317] text-[#5C3317] hover:bg-[#FFF5DC]'
+                        }`}
+                      >
+                        <span className="text-[10px] font-mono opacity-65">{t.keyHint}</span>
+                        {t.icon}
+                        <span className="hidden sm:inline">{t.label}</span>
+                      </button>
+                    );
+                  })}
+
+                  <div className="w-0.5 h-7 bg-[#3A1B08]/50 mx-0.5 shrink-0" />
+
+                  {ownedSeeds.slice(0, 6).map((cid, idx) => {
+                    const def = CROP_CATALOG[cid];
+                    const count = myFarm.inventory[`seed_${cid}`] || 0;
+                    const active = activeTool === 'seed' && selectedSeed === cid;
+                    const keyNum = idx === 5 ? '0' : String(idx + 5);
+                    return (
+                      <button
+                        key={cid}
+                        type="button"
+                        onClick={() => {
+                          playFarmSfx('click');
+                          setSelectedSeed(cid);
+                          setActiveTool('seed');
+                        }}
+                        title={`${def.name} (${keyNum})`}
+                        className={`relative px-2.5 py-1.5 rounded-xl flex items-center gap-1.5 text-xs font-bold cursor-pointer whitespace-nowrap shrink-0 border-2 transition-transform ${
+                          active
+                            ? 'bg-[#FFF5DC] border-[#16A34A] text-[#14532D] -translate-y-0.5 shadow'
+                            : 'bg-[#F8E2B4]/85 border-[#5C3317] text-[#451A03] hover:bg-[#FFF5DC]'
+                        }`}
+                      >
+                        <span
+                          className="w-2.5 h-2.5 rounded-full border border-[#451A03]/40 shrink-0"
+                          style={{ backgroundColor: def.colorPrimary }}
+                        />
+                        <span className="hidden md:inline">{def.name.split(' ')[0]}</span>
+                        <span className="font-mono text-[11px] text-[#9A3412]">x{count}</span>
+                      </button>
+                    );
+                  })}
+
+                  <button
+                    type="button"
+                    onClick={triggerFarmerAction}
+                    className="px-3 py-1.5 rounded-xl bg-[#16A34A] hover:bg-[#15803D] border-2 border-[#14532D] text-white text-xs font-bold cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    {primaryActionLabel} (Espaço)
+                  </button>
+                </>
+              )}
+            </div>
+          ) : null}
         </div>
 
         {/* Portrait Mobile Warm Wooden Dock (Zero-Clipping Orientation Adaptation) */}
@@ -1736,48 +2166,145 @@ export const MaisMaisFarmGame: React.FC<MaisMaisFarmGameProps> = ({
                 </button>
               </div>
 
-              {/* Action + Hotbar Seeds */}
+              {/* Action + Hotbar Seeds OR House Decorator Controls (Portrait Mobile) */}
               <div className="flex-1 flex flex-col gap-1.5 min-w-0">
-                <button
-                  type="button"
-                  onClick={triggerFarmerAction}
-                  className="w-full py-2.5 px-3 rounded-xl bg-[#16A34A] active:bg-[#15803D] border-2 border-[#14532D] text-white text-xs font-bold cursor-pointer min-h-[44px] truncate shadow"
-                >
-                  {primaryActionLabel}
-                </button>
-                <div className="flex items-center gap-1 overflow-x-auto">
-                  {toolsList.map((t) => (
+                {scene === 'house' && decorateMode && !isVisiting ? (
+                  <>
+                    <div className="flex items-center gap-1.5">
+                      {selectedPlacedItem ? (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const res = await removePlacedFurniture(selectedPlacedItem.id);
+                            showToast(res.message);
+                            setSelectedPlacedId(null);
+                          }}
+                          className="flex-1 py-2 px-2 rounded-xl bg-[#DC2626] text-white text-xs font-bold flex items-center justify-center gap-1 min-h-[40px]"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Guardar {FURNITURE_CATALOG[selectedPlacedItem.itemId].name.split(' ')[0]}</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setDecorateMode(false)}
+                          className="flex-1 py-2 px-2 rounded-xl bg-[#16A34A] text-white text-xs font-bold min-h-[40px]"
+                        >
+                          {placingItemId ? `Toque na sala: ${FURNITURE_CATALOG[placingItemId].name.split(' ')[0]}` : 'Concluir Decoração'}
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1 overflow-x-auto">
+                      {myInterior.ownedWallpapers.map((wid) => (
+                        <button
+                          key={wid}
+                          type="button"
+                          onClick={async () => showToast((await buyOrEquipWallpaper(wid)).message)}
+                          className={`px-2 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap border ${
+                            myInterior.wallpaper === wid
+                              ? 'bg-[#FFF5DC] border-[#38BDF8] text-[#0B1730]'
+                              : 'bg-[#3A1B08]/70 border-[#D99B52]/40 text-[#F8E2B4]'
+                          }`}
+                        >
+                          🎨 {WALLPAPER_CATALOG[wid].name.split(' ')[0]}
+                        </button>
+                      ))}
+                      {myInterior.ownedFloors.map((fid) => (
+                        <button
+                          key={fid}
+                          type="button"
+                          onClick={async () => showToast((await buyOrEquipFloor(fid)).message)}
+                          className={`px-2 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap border ${
+                            myInterior.floor === fid
+                              ? 'bg-[#FFF5DC] border-[#FACC15] text-[#451A03]'
+                              : 'bg-[#3A1B08]/70 border-[#D99B52]/40 text-[#F8E2B4]'
+                          }`}
+                        >
+                          🪵 {FLOOR_CATALOG[fid].name.split(' ')[0]}
+                        </button>
+                      ))}
+                      {availableFurnitureToPlace.map(({ def, available }) => (
+                        <button
+                          key={def.id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedPlacedId(null);
+                            setPlacingItemId(placingItemId === def.id ? null : def.id);
+                          }}
+                          className={`px-2 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap border ${
+                            placingItemId === def.id
+                              ? 'bg-[#FEF08A] border-[#16A34A] text-[#14532D]'
+                              : 'bg-[#3A1B08]/70 border-[#D99B52]/40 text-[#F8E2B4]'
+                          }`}
+                        >
+                          {def.name.split(' ')[0]} x{available}
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                ) : (
+                  <>
                     <button
-                      key={t.id}
                       type="button"
-                      onClick={() => setActiveTool(t.id)}
-                      className={`px-2 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap border flex items-center gap-1 ${
-                        activeTool === t.id
-                          ? 'bg-[#FFF5DC] border-[#FACC15] text-[#451A03]'
-                          : 'bg-[#3A1B08]/70 border-[#D99B52]/40 text-[#F8E2B4]'
-                      }`}
+                      onClick={scene === 'house' ? exitHouse : triggerFarmerAction}
+                      className="w-full py-2.5 px-3 rounded-xl bg-[#16A34A] active:bg-[#15803D] border-2 border-[#14532D] text-white text-xs font-bold cursor-pointer min-h-[44px] truncate shadow"
                     >
-                      {t.icon}
+                      {scene === 'house' ? 'Sair para o Pátio' : primaryActionLabel}
                     </button>
-                  ))}
-                  {ownedSeeds.slice(0, 4).map((cid) => (
-                    <button
-                      key={cid}
-                      type="button"
-                      onClick={() => {
-                        setSelectedSeed(cid);
-                        setActiveTool('seed');
-                      }}
-                      className={`px-2 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap border ${
-                        activeTool === 'seed' && selectedSeed === cid
-                          ? 'bg-[#FFF5DC] border-[#16A34A] text-[#14532D]'
-                          : 'bg-[#3A1B08]/70 border-[#D99B52]/40 text-[#F8E2B4]'
-                      }`}
-                    >
-                      {CROP_CATALOG[cid].name.split(' ')[0]} x{myFarm.inventory[`seed_${cid}`] || 0}
-                    </button>
-                  ))}
-                </div>
+                    {scene === 'house' && !isVisiting ? (
+                      <div className="flex items-center gap-1 overflow-x-auto">
+                        <button
+                          type="button"
+                          onClick={() => setActivePanel('furniture')}
+                          className="flex-1 px-2.5 py-1.5 rounded-lg bg-[#0066FF] text-white text-[11px] font-bold whitespace-nowrap"
+                        >
+                          🛋️ Loja Móveis
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDecorateMode(true)}
+                          className="flex-1 px-2.5 py-1.5 rounded-lg bg-[#FACC15] text-[#451A03] text-[11px] font-bold whitespace-nowrap"
+                        >
+                          🎨 Decorar
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-1 overflow-x-auto">
+                        {toolsList.map((t) => (
+                          <button
+                            key={t.id}
+                            type="button"
+                            onClick={() => setActiveTool(t.id)}
+                            className={`px-2 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap border flex items-center gap-1 ${
+                              activeTool === t.id
+                                ? 'bg-[#FFF5DC] border-[#FACC15] text-[#451A03]'
+                                : 'bg-[#3A1B08]/70 border-[#D99B52]/40 text-[#F8E2B4]'
+                            }`}
+                          >
+                            {t.icon}
+                          </button>
+                        ))}
+                        {ownedSeeds.slice(0, 4).map((cid) => (
+                          <button
+                            key={cid}
+                            type="button"
+                            onClick={() => {
+                              setSelectedSeed(cid);
+                              setActiveTool('seed');
+                            }}
+                            className={`px-2 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap border ${
+                              activeTool === 'seed' && selectedSeed === cid
+                                ? 'bg-[#FFF5DC] border-[#16A34A] text-[#14532D]'
+                                : 'bg-[#3A1B08]/70 border-[#D99B52]/40 text-[#F8E2B4]'
+                            }`}
+                          >
+                            {CROP_CATALOG[cid].name.split(' ')[0]} x{myFarm.inventory[`seed_${cid}`] || 0}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                )}
               </div>
             </div>
 
@@ -1807,8 +2334,27 @@ export const MaisMaisFarmGame: React.FC<MaisMaisFarmGameProps> = ({
         )}
       </div>
 
+      {/* Furniture Store Modal */}
+      {activePanel === 'furniture' && (
+        <FurnitureShopModal
+          coins={myFarm.coins}
+          houseInterior={myFarm.houseInterior}
+          onClose={() => setActivePanel(null)}
+          onBuyOrEquipWallpaper={buyOrEquipWallpaper}
+          onBuyOrEquipFloor={buyOrEquipFloor}
+          onBuyFurniture={buyFurniture}
+          onEnterHouseDecorate={() => {
+            setActivePanel(null);
+            setVisitingUid(null);
+            enterHouse();
+            setDecorateMode(true);
+          }}
+          onToast={showToast}
+        />
+      )}
+
       {/* Stardew Wooden & Parchment Modals */}
-      {activePanel && (
+      {activePanel && activePanel !== 'furniture' && (
         <div
           onClick={() => setActivePanel(null)}
           className="fixed inset-0 z-50 bg-[#1B0E06]/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"

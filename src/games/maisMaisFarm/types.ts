@@ -14,6 +14,55 @@ export type BuildingType = 'barn' | 'windmill' | 'well' | 'shield';
 
 export type ToolType = 'hand' | 'water' | 'seed' | 'fertilizer';
 
+export type FarmScene = 'exterior' | 'house';
+
+export type WallpaperId =
+  | 'wood_cabin'
+  | 'os_mais_mais_tag'
+  | 'sky_clouds'
+  | 'starry_y2k'
+  | 'sakura_pastel'
+  | 'emerald_brick';
+
+export type FloorId =
+  | 'oak_plank'
+  | 'checker_y2k'
+  | 'emerald_tile'
+  | 'warm_carpet'
+  | 'marble_chrome';
+
+export type FurnitureId =
+  | 'poster_mais_mais'
+  | 'window_valley'
+  | 'retro_clock'
+  | 'trophy_shelf'
+  | 'cozy_bed'
+  | 'fireplace'
+  | 'arcade_cabinet'
+  | 'tv_retro'
+  | 'sofa_blue'
+  | 'wood_table'
+  | 'potted_plant'
+  | 'boombox_y2k'
+  | 'rug_star'
+  | 'rug_crimson';
+
+export interface PlacedFurniture {
+  id: string;
+  itemId: FurnitureId;
+  x: number;
+  y: number;
+}
+
+export interface HouseInteriorState {
+  wallpaper: WallpaperId;
+  floor: FloorId;
+  ownedWallpapers: WallpaperId[];
+  ownedFloors: FloorId[];
+  ownedFurniture: Record<string, number>;
+  placed: PlacedFurniture[];
+}
+
 export interface FarmPlot {
   id: number;
   cropId: CropId | null;
@@ -67,6 +116,7 @@ export interface FarmProfileDoc {
   inventory: FarmInventory;
   missions: FarmMissionsState;
   stats: FarmStats;
+  houseInterior?: HouseInteriorState;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -110,6 +160,7 @@ export interface FarmPresenceDoc {
   ty?: number;
   vx?: number;
   vy?: number;
+  scene?: FarmScene;
   facing: 'left' | 'right';
   moving: boolean;
   emote: FarmEmoteType;

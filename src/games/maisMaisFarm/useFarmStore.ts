@@ -22,7 +22,11 @@ import {
   CROP_CATALOG,
   createStarterFarmProfile,
   FARM_MISSIONS,
+  FLOOR_CATALOG,
+  FURNITURE_CATALOG,
   getPlotProgress,
+  normalizeHouseInterior,
+  WALLPAPER_CATALOG,
 } from './catalog';
 import { playFarmSfx } from './sound';
 import {
@@ -32,6 +36,9 @@ import {
   FarmAllianceDoc,
   FarmEventDoc,
   FarmProfileDoc,
+  FloorId,
+  FurnitureId,
+  WallpaperId,
 } from './types';
 
 export function useFarmStore(currentUser: UserPublic) {
@@ -44,6 +51,7 @@ export function useFarmStore(currentUser: UserPublic) {
 
   const creatingRef = useRef(false);
   const applyingEventsRef = useRef(false);
+  const myFarmRef = useRef<FarmProfileDoc | null>(null);
 
   // Listen to player's own farm profile & bootstrap if new
   useEffect(() => {
@@ -52,7 +60,9 @@ export function useFarmStore(currentUser: UserPublic) {
       farmRef,
       async (snap) => {
         if (snap.exists()) {
-          setMyFarm(snap.data() as FarmProfileDoc);
+          const loaded = snap.data() as FarmProfileDoc;
+          myFarmRef.current = loaded;
+          setMyFarm(loaded);
           setFarmLoaded(true);
         } else if (!creatingRef.current) {
           creatingRef.current = true;
@@ -220,14 +230,18 @@ export function useFarmStore(currentUser: UserPublic) {
   // Persist farm state update helper
   const commitMyFarmUpdate = useCallback(
     async (mutator: (prev: FarmProfileDoc) => FarmProfileDoc) => {
-      if (!myFarm) return null;
-      const next = mutator(myFarm);
+      const baseFarm = myFarmRef.current || myFarm;
+      if (!baseFarm) return null;
+      const next = mutator(baseFarm);
       const lvlInfo = computeLevelState(next.xp);
-      const prevLvl = computeLevelState(myFarm.xp).level;
+      const prevLvl = computeLevelState(baseFarm.xp).level;
+      const normalizedInterior = normalizeHouseInterior(next.houseInterior);
       const finalFarm: FarmProfileDoc = {
         ...next,
         level: lvlInfo.level,
+        houseInterior: normalizedInterior,
       };
+      myFarmRef.current = finalFarm;
       setMyFarm(finalFarm);
 
       if (lvlInfo.level > prevLvl) {
@@ -250,6 +264,7 @@ export function useFarmStore(currentUser: UserPublic) {
             ...finalFarm.stats,
             alliancesCount: activeAllyUids.length,
           },
+          houseInterior: normalizedInterior,
           updatedAt: serverTimestamp(),
         });
       } catch (err) {
@@ -894,6 +909,228 @@ export function useFarmStore(currentUser: UserPublic) {
     [myFarm, currentUser, commitMyFarmUpdate]
   );
 
+  const buyOrEquipWallpaper = useCallback(
+    async (wallpaperId: WallpaperId) => {
+      if (!myFarm) return { ok: false, message: '' };
+      const def = WALLPAPER_CATALOG[wallpaperId];
+      if (!def) return { ok: false, message: 'Papel de parede inválido.' };
+
+      const interior = normalizeHouseInterior(myFarm.houseInterior);
+      const alreadyOwned = interior.ownedWallpapers.includes(wallpaperId);
+      if (!alreadyOwned && myFarm.coins < def.cost) {
+        return { ok: false, message: '++COINS insuficientes para este papel de parede.' };
+      }
+
+      playFarmSfx(alreadyOwned ? 'click' : 'level');
+      await commitMyFarmUpdate((prev) => {
+        const cur = normalizeHouseInterior(prev.houseInterior);
+        const owned = cur.ownedWallpapers.includes(wallpaperId);
+        return {
+          ...prev,
+          coins: owned ? prev.coins : prev.coins - def.cost,
+          xp: owned ? prev.xp : prev.xp + (def.isFreeTag ? 15 : 10),
+          houseInterior: {
+            ...cur,
+            wallpaper: wallpaperId,
+            ownedWallpapers: owned ? cur.ownedWallpapers : [...cur.ownedWallpapers, wallpaperId],
+          },
+        };
+      });
+
+      return {
+        ok: true,
+        message: alreadyOwned
+          ? `Parede "${def.name}" aplicada!`
+          : def.cost === 0
+          ? `Resgatou grátis e aplicou: ${def.name}!`
+          : `Comprou e aplicou "${def.name}"!`,
+      };
+    },
+    [myFarm, commitMyFarmUpdate]
+  );
+
+  const buyOrEquipFloor = useCallback(
+    async (floorId: FloorId) => {
+      if (!myFarm) return { ok: false, message: '' };
+      const def = FLOOR_CATALOG[floorId];
+      if (!def) return { ok: false, message: 'Piso inválido.' };
+
+      const interior = normalizeHouseInterior(myFarm.houseInterior);
+      const alreadyOwned = interior.ownedFloors.includes(floorId);
+      if (!alreadyOwned && myFarm.coins < def.cost) {
+        return { ok: false, message: '++COINS insuficientes para este piso.' };
+      }
+
+      playFarmSfx(alreadyOwned ? 'click' : 'coin');
+      await commitMyFarmUpdate((prev) => {
+        const cur = normalizeHouseInterior(prev.houseInterior);
+        const owned = cur.ownedFloors.includes(floorId);
+        return {
+          ...prev,
+          coins: owned ? prev.coins : prev.coins - def.cost,
+          xp: owned ? prev.xp : prev.xp + 10,
+          houseInterior: {
+            ...cur,
+            floor: floorId,
+            ownedFloors: owned ? cur.ownedFloors : [...cur.ownedFloors, floorId],
+          },
+        };
+      });
+
+      return {
+        ok: true,
+        message: alreadyOwned ? `Piso "${def.name}" aplicado!` : `Comprou e aplicou "${def.name}"!`,
+      };
+    },
+    [myFarm, commitMyFarmUpdate]
+  );
+
+  const buyFurniture = useCallback(
+    async (itemId: FurnitureId) => {
+      if (!myFarm) return { ok: false, message: '' };
+      const def = FURNITURE_CATALOG[itemId];
+      if (!def) return { ok: false, message: 'Móvel inválido.' };
+
+      const interior = normalizeHouseInterior(myFarm.houseInterior);
+      const currentOwned = interior.ownedFurniture[itemId] || 0;
+      if (def.cost === 0 && currentOwned >= 3) {
+        return { ok: false, message: 'Você já resgatou o limite gratuito (3x) deste item!' };
+      }
+      if (currentOwned >= 10) {
+        return { ok: false, message: 'Limite máximo de 10 unidades por móvel atingido.' };
+      }
+      if (myFarm.coins < def.cost) {
+        return { ok: false, message: '++COINS insuficientes.' };
+      }
+
+      playFarmSfx(def.cost === 0 ? 'sparkle' : 'coin');
+      await commitMyFarmUpdate((prev) => {
+        const cur = normalizeHouseInterior(prev.houseInterior);
+        return {
+          ...prev,
+          coins: prev.coins - def.cost,
+          xp: prev.xp + (def.cost === 0 ? 10 : 14),
+          houseInterior: {
+            ...cur,
+            ownedFurniture: {
+              ...cur.ownedFurniture,
+              [itemId]: (cur.ownedFurniture[itemId] || 0) + 1,
+            },
+          },
+        };
+      });
+
+      return {
+        ok: true,
+        message:
+          def.cost === 0
+            ? `Resgatou grátis: ${def.name}! Use "Decorar" para posicionar.`
+            : `Comprou ${def.name}! Use "Decorar" para colocar na casa.`,
+      };
+    },
+    [myFarm, commitMyFarmUpdate]
+  );
+
+  const placeFurniture = useCallback(
+    async (itemId: FurnitureId, x: number, y: number) => {
+      if (!myFarm) return { ok: false, message: '' };
+      const def = FURNITURE_CATALOG[itemId];
+      if (!def) return { ok: false, message: 'Móvel inválido.' };
+
+      const interior = normalizeHouseInterior(myFarm.houseInterior);
+      const owned = interior.ownedFurniture[itemId] || 0;
+      const placedCount = interior.placed.filter((p) => p.itemId === itemId).length;
+      if (placedCount >= owned) {
+        return { ok: false, message: `Sem ${def.name} disponível no estoque!` };
+      }
+      if (interior.placed.length >= 40) {
+        return { ok: false, message: 'Limite de 40 itens na casa atingido.' };
+      }
+
+      const clampedX = Math.max(92, Math.min(548, Math.round(x)));
+      const clampedY =
+        def.zone === 'wall'
+          ? Math.max(76, Math.min(112, Math.round(y)))
+          : Math.max(152, Math.min(316, Math.round(y)));
+
+      playFarmSfx('plant');
+      await commitMyFarmUpdate((prev) => {
+        const cur = normalizeHouseInterior(prev.houseInterior);
+        return {
+          ...prev,
+          houseInterior: {
+            ...cur,
+            placed: [
+              ...cur.placed,
+              {
+                id: `f_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                itemId,
+                x: clampedX,
+                y: clampedY,
+              },
+            ],
+          },
+        };
+      });
+
+      return { ok: true, message: `${def.name} posicionado!` };
+    },
+    [myFarm, commitMyFarmUpdate]
+  );
+
+  const movePlacedFurniture = useCallback(
+    async (placedId: string, x: number, y: number) => {
+      if (!myFarm) return { ok: false, message: '' };
+      const interior = normalizeHouseInterior(myFarm.houseInterior);
+      const target = interior.placed.find((p) => p.id === placedId);
+      if (!target) return { ok: false, message: 'Item não encontrado.' };
+      const def = FURNITURE_CATALOG[target.itemId];
+      if (!def) return { ok: false, message: 'Item inválido.' };
+
+      const clampedX = Math.max(92, Math.min(548, Math.round(x)));
+      const clampedY =
+        def.zone === 'wall'
+          ? Math.max(76, Math.min(112, Math.round(y)))
+          : Math.max(152, Math.min(316, Math.round(y)));
+
+      playFarmSfx('click');
+      await commitMyFarmUpdate((prev) => {
+        const cur = normalizeHouseInterior(prev.houseInterior);
+        return {
+          ...prev,
+          houseInterior: {
+            ...cur,
+            placed: cur.placed.map((p) =>
+              p.id === placedId ? { ...p, x: clampedX, y: clampedY } : p
+            ),
+          },
+        };
+      });
+
+      return { ok: true, message: `${def.name} movido!` };
+    },
+    [myFarm, commitMyFarmUpdate]
+  );
+
+  const removePlacedFurniture = useCallback(
+    async (placedId: string) => {
+      if (!myFarm) return { ok: false, message: '' };
+      playFarmSfx('click');
+      await commitMyFarmUpdate((prev) => {
+        const cur = normalizeHouseInterior(prev.houseInterior);
+        return {
+          ...prev,
+          houseInterior: {
+            ...cur,
+            placed: cur.placed.filter((p) => p.id !== placedId),
+          },
+        };
+      });
+      return { ok: true, message: 'Móvel guardado na sua bolsa de decoração.' };
+    },
+    [myFarm, commitMyFarmUpdate]
+  );
+
   return {
     myFarm,
     clubFarms,
@@ -918,6 +1155,12 @@ export function useFarmStore(currentUser: UserPublic) {
     attemptTheftOnFarm,
     sendGiftToPlayer,
     sendComplimentToPlayer,
+    buyOrEquipWallpaper,
+    buyOrEquipFloor,
+    buyFurniture,
+    placeFurniture,
+    movePlacedFurniture,
+    removePlacedFurniture,
     sendAllianceRequest,
     acceptAlliance,
     removeAlliance,

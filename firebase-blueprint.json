@@ -276,6 +276,7 @@
         "inventory": { "type": "object" },
         "missions": { "type": "object" },
         "stats": { "type": "object" },
+        "houseInterior": { "type": "object" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -332,6 +333,7 @@
         "vy": { "type": "integer" },
         "facing": { "type": "string", "enum": ["left", "right"] },
         "moving": { "type": "boolean" },
+        "scene": { "type": "string", "enum": ["exterior", "house"] },
         "emote": { "type": "string", "maxLength": 20 },
         "emoteAtMs": { "type": "integer" },
         "lastMessage": { "type": "string", "maxLength": 120 },

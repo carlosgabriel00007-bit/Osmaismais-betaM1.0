@@ -1,4 +1,14 @@
-import { AnimalType, BuildingType, CropId, FarmProfileDoc, FarmStats } from './types';
+import {
+  AnimalType,
+  BuildingType,
+  CropId,
+  FarmProfileDoc,
+  FarmStats,
+  FloorId,
+  FurnitureId,
+  HouseInteriorState,
+  WallpaperId,
+} from './types';
 
 export interface CropDefinition {
   id: CropId;
@@ -360,5 +370,315 @@ export function createStarterFarmProfile(user: {
       theftsDone: 0,
       alliancesCount: 0,
     },
+    houseInterior: createDefaultHouseInterior(),
+  };
+}
+
+export interface WallpaperDefinition {
+  id: WallpaperId;
+  name: string;
+  cost: number;
+  isFreeTag?: boolean;
+  previewBg: string;
+  previewAccent: string;
+  description: string;
+}
+
+export const WALLPAPER_CATALOG: Record<WallpaperId, WallpaperDefinition> = {
+  wood_cabin: {
+    id: 'wood_cabin',
+    name: 'Cabana de Madeira',
+    cost: 0,
+    previewBg: '#9A5B2A',
+    previewAccent: '#D99B52',
+    description: 'Tábuas rústicas clássicas estilo Stardew.',
+  },
+  os_mais_mais_tag: {
+    id: 'os_mais_mais_tag',
+    name: 'Mural Graffiti "OS MAIS MAIS"',
+    cost: 0,
+    isFreeTag: true,
+    previewBg: '#0B1D42',
+    previewAccent: '#38BDF8',
+    description: 'Arte exclusiva de parede com a tag neon cromada "OS MAIS MAIS", coroa e estrelas Y2K. Grátis para todo membro!',
+  },
+  sky_clouds: {
+    id: 'sky_clouds',
+    name: 'Céu de Nuvens',
+    cost: 45,
+    previewBg: '#60A5FA',
+    previewAccent: '#F8FAFC',
+    description: 'Papel azul-celeste com nuvens macias de verão.',
+  },
+  starry_y2k: {
+    id: 'starry_y2k',
+    name: 'Noite Estrelada Y2K',
+    cost: 75,
+    previewBg: '#1E1B4B',
+    previewAccent: '#FDE047',
+    description: 'Azul profundo com constelações douradas brilhantes.',
+  },
+  sakura_pastel: {
+    id: 'sakura_pastel',
+    name: 'Floral Primavera',
+    cost: 65,
+    previewBg: '#FBCFE8',
+    previewAccent: '#F43F5E',
+    description: 'Tom pastel delicado com flores de cerejeira.',
+  },
+  emerald_brick: {
+    id: 'emerald_brick',
+    name: 'Tijolo Esmeralda',
+    cost: 90,
+    previewBg: '#065F46',
+    previewAccent: '#34D399',
+    description: 'Tijolinhos envernizados em verde esmeralda luxo.',
+  },
+};
+
+export interface FloorDefinition {
+  id: FloorId;
+  name: string;
+  cost: number;
+  previewBg: string;
+  previewAccent: string;
+  description: string;
+}
+
+export const FLOOR_CATALOG: Record<FloorId, FloorDefinition> = {
+  oak_plank: {
+    id: 'oak_plank',
+    name: 'Tábua de Carvalho',
+    cost: 0,
+    previewBg: '#C07A42',
+    previewAccent: '#8B4A1E',
+    description: 'Assoalho clássico de madeira quente.',
+  },
+  checker_y2k: {
+    id: 'checker_y2k',
+    name: 'Quadriculado Retrô',
+    cost: 55,
+    previewBg: '#E2E8F0',
+    previewAccent: '#1E3A8A',
+    description: 'Piso xadrez creme e azul-marinho super estiloso.',
+  },
+  emerald_tile: {
+    id: 'emerald_tile',
+    name: 'Azulejo Esmeralda',
+    cost: 70,
+    previewBg: '#D1FAE5',
+    previewAccent: '#059669',
+    description: 'Cerâmica fresca com detalhes esmeralda.',
+  },
+  warm_carpet: {
+    id: 'warm_carpet',
+    name: 'Carpete Bordô Real',
+    cost: 85,
+    previewBg: '#881337',
+    previewAccent: '#F59E0B',
+    description: 'Carpete macio com acabamento dourado.',
+  },
+  marble_chrome: {
+    id: 'marble_chrome',
+    name: 'Mármore Cromado',
+    cost: 120,
+    previewBg: '#F1F5F9',
+    previewAccent: '#38BDF8',
+    description: 'Piso claro de alto padrão com reflexo azulado.',
+  },
+};
+
+export type FurniturePlacementZone = 'wall' | 'floor' | 'rug';
+
+export interface FurnitureDefinition {
+  id: FurnitureId;
+  name: string;
+  cost: number;
+  isFreeTag?: boolean;
+  zone: FurniturePlacementZone;
+  w: number;
+  h: number;
+  color: string;
+  description: string;
+}
+
+export const FURNITURE_CATALOG: Record<FurnitureId, FurnitureDefinition> = {
+  poster_mais_mais: {
+    id: 'poster_mais_mais',
+    name: 'Quadro Neon "OS MAIS MAIS"',
+    cost: 0,
+    isFreeTag: true,
+    zone: 'wall',
+    w: 58,
+    h: 34,
+    color: '#0066FF',
+    description: 'Placa luminosa exclusiva com a tag OS MAIS MAIS. Grátis na loja!',
+  },
+  window_valley: {
+    id: 'window_valley',
+    name: 'Janela do Vale',
+    cost: 40,
+    zone: 'wall',
+    w: 44,
+    h: 38,
+    color: '#38BDF8',
+    description: 'Mostra o céu do vale ao vivo (dia, pôr do sol ou noite).',
+  },
+  retro_clock: {
+    id: 'retro_clock',
+    name: 'Relógio Cuco',
+    cost: 50,
+    zone: 'wall',
+    w: 24,
+    h: 34,
+    color: '#B45309',
+    description: 'Relógio artesanal de parede com pêndulo animado.',
+  },
+  trophy_shelf: {
+    id: 'trophy_shelf',
+    name: 'Estante de Troféus',
+    cost: 85,
+    zone: 'wall',
+    w: 46,
+    h: 28,
+    color: '#FACC15',
+    description: 'Prateleira com taças douradas e estrela do clube.',
+  },
+  cozy_bed: {
+    id: 'cozy_bed',
+    name: 'Cama Aconchegante',
+    cost: 75,
+    zone: 'floor',
+    w: 52,
+    h: 56,
+    color: '#2563EB',
+    description: 'Cama de madeira maciça com edredom azul e travesseiro.',
+  },
+  fireplace: {
+    id: 'fireplace',
+    name: 'Lareira Quentinha',
+    cost: 110,
+    zone: 'floor',
+    w: 52,
+    h: 58,
+    color: '#DC2626',
+    description: 'Fogo crepitante em pixel art que aquece toda a casa.',
+  },
+  arcade_cabinet: {
+    id: 'arcade_cabinet',
+    name: 'Fliperama ++ARCADE',
+    cost: 145,
+    zone: 'floor',
+    w: 36,
+    h: 56,
+    color: '#3B82F6',
+    description: 'Máquina arcade Y2K com tela animada!',
+  },
+  tv_retro: {
+    id: 'tv_retro',
+    name: 'TV Tubo & Console',
+    cost: 95,
+    zone: 'floor',
+    w: 46,
+    h: 44,
+    color: '#64748B',
+    description: 'Televisão clássica dos anos 2000 com videogame ligado.',
+  },
+  sofa_blue: {
+    id: 'sofa_blue',
+    name: 'Sofá do Clube',
+    cost: 80,
+    zone: 'floor',
+    w: 64,
+    h: 36,
+    color: '#1D4ED8',
+    description: 'Sofá confortável azul-elétrico para receber visitas.',
+  },
+  wood_table: {
+    id: 'wood_table',
+    name: 'Mesa de Café',
+    cost: 45,
+    zone: 'floor',
+    w: 46,
+    h: 36,
+    color: '#92400E',
+    description: 'Mesa rústica servida com bule e caneca fumegante.',
+  },
+  potted_plant: {
+    id: 'potted_plant',
+    name: 'Vaso Girassol',
+    cost: 30,
+    zone: 'floor',
+    w: 26,
+    h: 36,
+    color: '#16A34A',
+    description: 'Planta vibrante para dar vida ao cantinho da casa.',
+  },
+  boombox_y2k: {
+    id: 'boombox_y2k',
+    name: 'Boombox Cromado',
+    cost: 90,
+    zone: 'floor',
+    w: 36,
+    h: 28,
+    color: '#94A3B8',
+    description: 'Som retrô prateado com notas musicais flutuantes.',
+  },
+  rug_star: {
+    id: 'rug_star',
+    name: 'Tapete Estrela Y2K',
+    cost: 60,
+    zone: 'rug',
+    w: 96,
+    h: 58,
+    color: '#0066FF',
+    description: 'Tapete azul com estrela brilhante no centro.',
+  },
+  rug_crimson: {
+    id: 'rug_crimson',
+    name: 'Tapete Persa Bordô',
+    cost: 45,
+    zone: 'rug',
+    w: 96,
+    h: 58,
+    color: '#9F1239',
+    description: 'Tapete clássico de fazenda com bordas douradas.',
+  },
+};
+
+export function createDefaultHouseInterior(): HouseInteriorState {
+  return {
+    wallpaper: 'wood_cabin',
+    floor: 'oak_plank',
+    ownedWallpapers: ['wood_cabin'],
+    ownedFloors: ['oak_plank'],
+    ownedFurniture: {
+      cozy_bed: 1,
+      window_valley: 1,
+      wood_table: 1,
+      rug_crimson: 1,
+    },
+    placed: [
+      { id: 'f_init_window', itemId: 'window_valley', x: 250, y: 84 },
+      { id: 'f_init_rug', itemId: 'rug_crimson', x: 320, y: 245 },
+      { id: 'f_init_bed', itemId: 'cozy_bed', x: 112, y: 175 },
+      { id: 'f_init_table', itemId: 'wood_table', x: 320, y: 242 },
+    ],
+  };
+}
+
+export function normalizeHouseInterior(raw?: HouseInteriorState): HouseInteriorState {
+  if (!raw) return createDefaultHouseInterior();
+  return {
+    wallpaper: WALLPAPER_CATALOG[raw.wallpaper] ? raw.wallpaper : 'wood_cabin',
+    floor: FLOOR_CATALOG[raw.floor] ? raw.floor : 'oak_plank',
+    ownedWallpapers: Array.isArray(raw.ownedWallpapers) && raw.ownedWallpapers.length > 0
+      ? raw.ownedWallpapers
+      : ['wood_cabin'],
+    ownedFloors: Array.isArray(raw.ownedFloors) && raw.ownedFloors.length > 0
+      ? raw.ownedFloors
+      : ['oak_plank'],
+    ownedFurniture: raw.ownedFurniture && typeof raw.ownedFurniture === 'object' ? raw.ownedFurniture : {},
+    placed: Array.isArray(raw.placed) ? raw.placed : [],
   };
 }
