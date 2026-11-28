@@ -1,0 +1,312 @@
+{
+  "entities": {
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Trusted administrator access record.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 120 },
+        "grantedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "grantedBy", "createdAt"]
+    },
+    "UserPublic": {
+      "title": "UserPublic",
+      "description": "Public club member profile without PII.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "minLength": 3, "maxLength": 24, "pattern": "^[a-z0-9_]{3,24}$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "bio": { "type": "string", "maxLength": 240 },
+        "avatarUrl": { "type": "string", "maxLength": 350000 },
+        "coverUrl": { "type": "string", "maxLength": 350000 },
+        "isPrivate": { "type": "boolean" },
+        "showFriendsList": { "type": "boolean" },
+        "allowMessagesFrom": { "type": "string", "enum": ["everyone", "friends"] },
+        "role": { "type": "string", "enum": ["member", "admin"] },
+        "status": { "type": "string", "enum": ["active", "suspended"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "username", "displayName", "bio", "avatarUrl", "coverUrl", "isPrivate", "showFriendsList", "allowMessagesFrom", "role", "status", "createdAt", "updatedAt"]
+    },
+    "UserPrivate": {
+      "title": "UserPrivate",
+      "description": "Private PII and notification preferences isolated per user.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 120 },
+        "inviteCodeUsed": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "notifyLikes": { "type": "boolean" },
+        "notifyComments": { "type": "boolean" },
+        "notifyMessages": { "type": "boolean" },
+        "notifyFriends": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "inviteCodeUsed", "notifyLikes", "notifyComments", "notifyMessages", "notifyFriends", "createdAt", "updatedAt"]
+    },
+    "UsernameLock": {
+      "title": "UsernameLock",
+      "description": "Unique username reservation document.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "createdAt"]
+    },
+    "InviteCode": {
+      "title": "InviteCode",
+      "description": "Single-use invite code for private registration.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 6, "maxLength": 32, "pattern": "^[A-Z0-9_\\-]+$" },
+        "note": { "type": "string", "maxLength": 120 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdByName": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "status": { "type": "string", "enum": ["active", "used", "revoked"] },
+        "usedByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "usedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "note", "createdByUid", "createdByName", "status", "usedByUid", "createdAt"]
+    },
+    "ClubConfig": {
+      "title": "ClubConfig",
+      "description": "Global club configuration controlled by admins.",
+      "type": "object",
+      "properties": {
+        "clubName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "announcement": { "type": "string", "maxLength": 300 },
+        "allowMemberPosts": { "type": "boolean" },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["clubName", "announcement", "allowMemberPosts", "updatedByUid", "updatedAt"]
+    },
+    "Post": {
+      "title": "Post",
+      "description": "Feed post with optional photo and visibility scope.",
+      "type": "object",
+      "properties": {
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "authorUsername": { "type": "string", "minLength": 3, "maxLength": 24 },
+        "authorAvatarUrl": { "type": "string", "maxLength": 350000 },
+        "text": { "type": "string", "maxLength": 2000 },
+        "imageUrl": { "type": "string", "maxLength": 350000 },
+        "visibility": { "type": "string", "enum": ["club", "friends"] },
+        "friendUids": { "type": "array" },
+        "likesCount": { "type": "integer" },
+        "commentsCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authorId", "authorName", "authorUsername", "authorAvatarUrl", "text", "imageUrl", "visibility", "friendUids", "likesCount", "commentsCount", "createdAt", "updatedAt"]
+    },
+    "PostLike": {
+      "title": "PostLike",
+      "description": "User like on a post.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userName": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "userName", "createdAt"]
+    },
+    "PostComment": {
+      "title": "PostComment",
+      "description": "User comment on a post.",
+      "type": "object",
+      "properties": {
+        "postId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "authorUsername": { "type": "string", "minLength": 3, "maxLength": 24 },
+        "authorAvatarUrl": { "type": "string", "maxLength": 350000 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["postId", "authorId", "authorName", "authorUsername", "authorAvatarUrl", "text", "createdAt"]
+    },
+    "Story": {
+      "title": "Story",
+      "description": "24-hour story or moment card.",
+      "type": "object",
+      "properties": {
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "authorUsername": { "type": "string", "minLength": 3, "maxLength": 24 },
+        "authorAvatarUrl": { "type": "string", "maxLength": 350000 },
+        "caption": { "type": "string", "maxLength": 220 },
+        "mediaUrl": { "type": "string", "maxLength": 350000 },
+        "bgTheme": { "type": "string", "enum": ["electric", "chrome", "midnight", "prism"] },
+        "visibility": { "type": "string", "enum": ["club", "friends"] },
+        "friendUids": { "type": "array" },
+        "viewsCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authorId", "authorName", "authorUsername", "authorAvatarUrl", "caption", "mediaUrl", "bgTheme", "visibility", "friendUids", "viewsCount", "createdAt", "expiresAt"]
+    },
+    "StoryView": {
+      "title": "StoryView",
+      "description": "View receipt on a story.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userName": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "viewedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "authorId", "userName", "viewedAt"]
+    },
+    "Friendship": {
+      "title": "Friendship",
+      "description": "Friend relationship and request state between two members.",
+      "type": "object",
+      "properties": {
+        "users": { "type": "array" },
+        "requesterId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "recipientId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "status": { "type": "string", "enum": ["pending", "accepted", "blocked"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["users", "requesterId", "recipientId", "status", "createdAt", "updatedAt"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "Private 1-to-1 conversation metadata.",
+      "type": "object",
+      "properties": {
+        "participants": { "type": "array" },
+        "lastMessageText": { "type": "string", "maxLength": 300 },
+        "lastMessageSenderId": { "type": "string", "maxLength": 128 },
+        "unreadBy": { "type": "array" },
+        "lastMessageAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["participants", "lastMessageText", "lastMessageSenderId", "unreadBy", "lastMessageAt", "createdAt", "updatedAt"]
+    },
+    "DirectMessage": {
+      "title": "DirectMessage",
+      "description": "Individual message inside a private conversation.",
+      "type": "object",
+      "properties": {
+        "conversationId": { "type": "string", "minLength": 1, "maxLength": 260 },
+        "senderId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "participants": { "type": "array" },
+        "text": { "type": "string", "maxLength": 1500 },
+        "imageUrl": { "type": "string", "maxLength": 350000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["conversationId", "senderId", "participants", "text", "imageUrl", "createdAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "Private user notification.",
+      "type": "object",
+      "properties": {
+        "recipientId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "actorAvatarUrl": { "type": "string", "maxLength": 350000 },
+        "type": { "type": "string", "enum": ["like", "comment", "friend_request", "friend_accept", "message", "system"] },
+        "targetId": { "type": "string", "maxLength": 260 },
+        "previewText": { "type": "string", "maxLength": 140 },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["recipientId", "actorId", "actorName", "actorAvatarUrl", "type", "targetId", "previewText", "read", "createdAt"]
+    },
+    "Report": {
+      "title": "Report",
+      "description": "Moderation report reviewed exclusively by admins.",
+      "type": "object",
+      "properties": {
+        "reporterId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "targetType": { "type": "string", "enum": ["post", "user"] },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "reason": { "type": "string", "minLength": 3, "maxLength": 300 },
+        "status": { "type": "string", "enum": ["open", "resolved", "dismissed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["reporterId", "targetType", "targetId", "reason", "status", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Administrator registry."
+    },
+    "/users_public/{userId}": {
+      "schema": { "$ref": "#/entities/UserPublic" },
+      "description": "Public member profiles (no PII)."
+    },
+    "/users_private/{userId}": {
+      "schema": { "$ref": "#/entities/UserPrivate" },
+      "description": "Private PII and notification preferences."
+    },
+    "/usernames/{username}": {
+      "schema": { "$ref": "#/entities/UsernameLock" },
+      "description": "Unique username locks."
+    },
+    "/invites/{inviteCode}": {
+      "schema": { "$ref": "#/entities/InviteCode" },
+      "description": "Private club invite codes."
+    },
+    "/club_config/{configId}": {
+      "schema": { "$ref": "#/entities/ClubConfig" },
+      "description": "Global club settings."
+    },
+    "/posts/{postId}": {
+      "schema": { "$ref": "#/entities/Post" },
+      "description": "Club and friends-only posts."
+    },
+    "/posts/{postId}/likes/{userId}": {
+      "schema": { "$ref": "#/entities/PostLike" },
+      "description": "Likes on a post."
+    },
+    "/posts/{postId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/PostComment" },
+      "description": "Comments on a post."
+    },
+    "/stories/{storyId}": {
+      "schema": { "$ref": "#/entities/Story" },
+      "description": "Ephemeral 24h stories and moments."
+    },
+    "/stories/{storyId}/views/{userId}": {
+      "schema": { "$ref": "#/entities/StoryView" },
+      "description": "Story view receipts."
+    },
+    "/friendships/{friendshipId}": {
+      "schema": { "$ref": "#/entities/Friendship" },
+      "description": "Friend requests, friendships, and blocks."
+    },
+    "/conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/Conversation" },
+      "description": "Private DM threads."
+    },
+    "/conversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/DirectMessage" },
+      "description": "Private messages inside a thread."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "Private notifications."
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/Report" },
+      "description": "Moderation reports for admins."
+    }
+  }
+}

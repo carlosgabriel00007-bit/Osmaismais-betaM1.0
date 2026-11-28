@@ -1,0 +1,12 @@
+{
+  "projectId": "osmaimais-app",
+  "appId": "1:834926451786:web:fd5f913d87000b718a1ab3",
+  "apiKey": "AIzaSyAhb0F8FjolRv23CVUUfGBd9UnRrz4mOfI",
+  "authDomain": "osmaimais-app.firebaseapp.com",
+  "firestoreDatabaseId": "ai-studio-180385bd-1d57-4c4b-85f9-ff96719235be",
+  "storageBucket": "osmaimais-app.firebasestorage.app",
+  "messagingSenderId": "834926451786",
+  "measurementId": "",
+  "oAuthClientId": "834926451786-0ubam0mnef8du15v4qsa924kp7apdvar.apps.googleusercontent.com",
+  "recaptchaSiteKey": ""
+}

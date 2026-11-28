@@ -1,0 +1,99 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-display: 'Outfit', system-ui, sans-serif;
+    --font-sans: 'Plus Jakarta Sans', system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono', monospace;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background-color: #EEF3FA;
+    background-image:
+      radial-gradient(circle at 12% 8%, rgba(0, 102, 255, 0.08) 0%, transparent 38%),
+      radial-gradient(circle at 88% 18%, rgba(148, 163, 184, 0.18) 0%, transparent 42%);
+    color: #0B1730;
+    min-height: 100vh;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+  }
+
+  .font-mono {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.y2k-chrome-surface {
+  background: linear-gradient(180deg, #FFFFFF 0%, #F3F6FB 100%);
+  border: 1px solid #CBD5E1;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 4px 18px rgba(11, 23, 48, 0.05);
+}
+
+.y2k-silver-bar {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.94) 0%, rgba(235, 241, 250, 0.92) 100%);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-color: #CBD5E1;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95);
+}
+
+.y2k-glossy-btn {
+  position: relative;
+  background: linear-gradient(180deg, #3399FF 0%, #0066FF 52%, #0047CC 100%);
+  color: #FFFFFF;
+  border: 1px solid #0047CC;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.55),
+    0 3px 10px rgba(0, 102, 255, 0.28);
+  transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 150ms cubic-bezier(0.16, 1, 0.3, 1), filter 150ms ease;
+}
+
+.y2k-glossy-btn:hover:not(:disabled) {
+  filter: brightness(1.06);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.65),
+    0 5px 14px rgba(0, 102, 255, 0.36);
+}
+
+.y2k-glossy-btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.y2k-silver-btn {
+  background: linear-gradient(180deg, #FFFFFF 0%, #E2E8F0 100%);
+  color: #0B1730;
+  border: 1px solid #B8C4D4;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 1px 3px rgba(11, 23, 48, 0.07);
+  transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1), background 150ms ease;
+}
+
+.y2k-silver-btn:hover:not(:disabled) {
+  background: linear-gradient(180deg, #FFFFFF 0%, #EDF2F8 100%);
+}
+
+.y2k-silver-btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.y2k-story-ring {
+  background: conic-gradient(from 180deg at 50% 50%, #0066FF 0deg, #60B2FF 110deg, #E2E8F0 200deg, #0047CC 300deg, #0066FF 360deg);
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

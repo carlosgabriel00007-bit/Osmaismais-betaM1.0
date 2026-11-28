@@ -1,0 +1,6 @@
+{
+  "name": "OS MAIS MAIS",
+  "description": "Rede social privada com estética Y2K dos anos 2000, azul elétrico, prata, efeitos glossy, estrelas e recursos completos em tempo real.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
