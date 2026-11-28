@@ -14,6 +14,7 @@ import {
 import {
   Bell,
   Compass,
+  Gamepad2,
   Home,
   LogOut,
   MessageSquare,
@@ -47,6 +48,8 @@ import { MessagesView } from './components/MessagesView';
 import { NotificationsView } from './components/NotificationsView';
 import { ProfileView } from './components/ProfileView';
 import { AppErrorBoundary, MemberAvatar, Y2KStar } from './components/Y2KStar';
+import { GamesHubView } from './games/GamesHubView';
+import { MaisMaisFarmGame } from './games/maisMaisFarm/MaisMaisFarmGame';
 
 function MainApp() {
   const [authUser, setAuthUser] = useState<User | null>(null);
@@ -65,10 +68,18 @@ function MainApp() {
   const [clubConfig, setClubConfig] = useState<ClubConfig | null>(null);
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('feed');
+  const [activeGame, setActiveGame] = useState<'mais-mais-farm' | null>(null);
   const [viewedProfileUid, setViewedProfileUid] = useState<string | null>(null);
   const [chatTargetUid, setChatTargetUid] = useState<string | null>(null);
   const [quickSearch, setQuickSearch] = useState('');
   const composerInputRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const handleLaunchMaisMaisFarm = () => {
+    if (typeof document !== 'undefined' && document.fullscreenEnabled && document.documentElement.requestFullscreen) {
+      document.documentElement.requestFullscreen().catch(() => {});
+    }
+    setActiveGame('mais-mais-farm');
+  };
 
   // Auth Listener
   useEffect(() => {
@@ -548,6 +559,16 @@ function MainApp() {
             </button>
             <button
               type="button"
+              onClick={() => setActiveTab('games')}
+              className={`whitespace-nowrap shrink-0 cursor-pointer transition-colors hover:text-[#0B1730] flex items-center gap-1.5 ${
+                activeTab === 'games' ? 'text-[#0066FF] font-semibold' : ''
+              }`}
+            >
+              <Gamepad2 className="w-4 h-4" />
+              <span>Jogos</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setActiveTab('messages')}
               className={`whitespace-nowrap shrink-0 cursor-pointer transition-colors hover:text-[#0B1730] ${
                 activeTab === 'messages' ? 'text-[#0066FF] font-semibold' : ''
@@ -816,6 +837,13 @@ function MainApp() {
             />
           )}
 
+          {activeTab === 'games' && (
+            <GamesHubView
+              currentUser={currentUser}
+              onLaunchMaisMaisFarm={handleLaunchMaisMaisFarm}
+            />
+          )}
+
           {activeTab === 'messages' && (
             <MessagesView
               currentUser={currentUser}
@@ -970,7 +998,7 @@ function MainApp() {
 
       {/* Mobile Fixed Bottom Thumb-Zone Navigation Bar (Android / Smartphone) */}
       <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-40 y2k-silver-bar border-t pb-safe">
-        <div className="grid grid-cols-4 h-15 items-center">
+        <div className="grid grid-cols-5 h-15 items-center">
           {[
             { key: 'feed', label: 'Feed', icon: Home, count: 0 },
             {
@@ -979,6 +1007,7 @@ function MainApp() {
               icon: Compass,
               count: pendingFriendRequests.length,
             },
+            { key: 'games', label: 'Jogos', icon: Gamepad2, count: 0 },
             {
               key: 'messages',
               label: 'Chat',
@@ -1020,6 +1049,14 @@ function MainApp() {
           })}
         </div>
       </nav>
+
+      {/* Independent Fullscreen Game Module Overlay */}
+      {activeGame === 'mais-mais-farm' && (
+        <MaisMaisFarmGame
+          currentUser={currentUser}
+          onExitGame={() => setActiveGame(null)}
+        />
+      )}
     </div>
   );
 }

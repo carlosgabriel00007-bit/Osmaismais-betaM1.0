@@ -1,0 +1,1679 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
+  Award,
+  Backpack,
+  Building2,
+  Coins,
+  Droplets,
+  Hammer,
+  Handshake,
+  Hand,
+  LogOut,
+  Mail,
+  Maximize2,
+  Minimize2,
+  Moon,
+  PawPrint,
+  Shield,
+  ShoppingBag,
+  Sparkles,
+  Sprout,
+  Sun,
+  Sunset,
+  Swords,
+  Users,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
+import { UserPublic } from '../../types';
+import {
+  ANIMAL_CATALOG,
+  BUILDING_CATALOG,
+  computeLevelState,
+  CROP_CATALOG,
+  FARM_MISSIONS,
+  getPlotProgress,
+} from './catalog';
+import {
+  FarmerRenderState,
+  FarmParticle,
+  getDayCycleInfo,
+  getHotspotAt,
+  getPlotRect,
+  renderFarmWorld,
+  WORLD_H,
+  WORLD_W,
+  WorldHotspotId,
+} from './pixelArt';
+import { getFarmSoundMuted, playFarmSfx, setFarmSoundMuted } from './sound';
+import {
+  AnimalType,
+  BuildingType,
+  CropId,
+  FloatingPopup,
+  ToolType,
+} from './types';
+import { useFarmStore } from './useFarmStore';
+
+interface MaisMaisFarmGameProps {
+  currentUser: UserPublic;
+  onExitGame: () => void;
+}
+
+type ModalPanel =
+  | 'shop'
+  | 'inventory'
+  | 'animals'
+  | 'buildings'
+  | 'missions'
+  | 'social'
+  | 'mailbox'
+  | null;
+
+type WalkTarget =
+  | { kind: 'plot'; index: number; x: number; y: number }
+  | { kind: 'animal'; id: string; x: number; y: number }
+  | { kind: 'hotspot'; id: WorldHotspotId; x: number; y: number }
+  | { kind: 'point'; x: number; y: number }
+  | null;
+
+export const MaisMaisFarmGame: React.FC<MaisMaisFarmGameProps> = ({
+  currentUser,
+  onExitGame,
+}) => {
+  const {
+    myFarm,
+    clubFarms,
+    alliances,
+    activeAllyUids,
+    incomingEvents,
+    farmLoaded,
+    bannerAlert,
+    setBannerAlert,
+    plantCrop,
+    waterPlot,
+    fertilizePlot,
+    harvestPlot,
+    collectAnimal,
+    sellProduct,
+    buySeed,
+    buyFertilizer,
+    buyAnimal,
+    buyBuilding,
+    claimMission,
+    helpWaterFriendFarm,
+    attemptTheftOnFarm,
+    sendAllianceRequest,
+    acceptAlliance,
+    removeAlliance,
+  } = useFarmStore(currentUser);
+
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const canvasBoxRef = useRef<HTMLDivElement | null>(null);
+
+  const [isPortrait, setIsPortrait] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerHeight > window.innerWidth : false
+  );
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+  const fullscreenSupported =
+    typeof document !== 'undefined' && Boolean(document.fullscreenEnabled);
+
+  const [muted, setMuted] = useState<boolean>(() => getFarmSoundMuted());
+  const [activeTool, setActiveTool] = useState<ToolType>('hand');
+  const [selectedSeed, setSelectedSeed] = useState<CropId>('wheat');
+  const [activePanel, setActivePanel] = useState<ModalPanel>(null);
+  const [visitingUid, setVisitingUid] = useState<string | null>(null);
+  const [dialogueMsg, setDialogueMsg] = useState<string | null>(
+    'Dica: toque em qualquer canteiro, animal ou na Caixa de Vendas/Correio no pátio!'
+  );
+
+  const [selectedPlotIndex, setSelectedPlotIndex] = useState<number | null>(0);
+  const [selectedAnimalId, setSelectedAnimalId] = useState<string | null>(null);
+  const [nowTick, setNowTick] = useState<number>(() => Date.now());
+
+  const farmerRef = useRef<FarmerRenderState>({
+    x: 205,
+    y: 152,
+    facing: 'right',
+    moving: false,
+    actionTick: 0,
+    swingUntilMs: 0,
+    activeTool: 'hand',
+    name: currentUser.displayName,
+  });
+  const walkTargetRef = useRef<WalkTarget>(null);
+  const keysPressedRef = useRef<Record<string, boolean>>({});
+  const dpadDirRef = useRef<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
+  const popupsRef = useRef<FloatingPopup[]>([]);
+  const particlesRef = useRef<FarmParticle[]>([]);
+  const worldScaleRef = useRef<{ scale: number; offsetX: number; offsetY: number }>({
+    scale: 1,
+    offsetX: 0,
+    offsetY: 0,
+  });
+
+  useEffect(() => {
+    farmerRef.current.activeTool = activeTool;
+  }, [activeTool]);
+
+  const visitingFarm = useMemo(
+    () => (visitingUid ? clubFarms.find((f) => f.uid === visitingUid) || null : null),
+    [visitingUid, clubFarms]
+  );
+  const activeFarm = visitingFarm || myFarm;
+  const isVisiting = Boolean(visitingFarm && visitingFarm.uid !== currentUser.uid);
+  const isAlliedWithVisited = Boolean(visitingFarm && activeAllyUids.includes(visitingFarm.uid));
+
+  const showToast = useCallback((msg: string) => {
+    if (!msg) return;
+    setDialogueMsg(msg);
+  }, []);
+
+  useEffect(() => {
+    if (!dialogueMsg) return;
+    const t = setTimeout(() => setDialogueMsg(null), 3400);
+    return () => clearTimeout(t);
+  }, [dialogueMsg]);
+
+  useEffect(() => {
+    if (!bannerAlert) return;
+    const t = setTimeout(() => setBannerAlert(null), 4500);
+    return () => clearTimeout(t);
+  }, [bannerAlert, setBannerAlert]);
+
+  const addPopup = useCallback((x: number, y: number, text: string, color = '#FEF08A') => {
+    popupsRef.current.push({
+      id: `${Date.now()}_${Math.random()}`,
+      x,
+      y,
+      text,
+      color,
+      createdAt: Date.now(),
+    });
+  }, []);
+
+  const spawnBurst = useCallback(
+    (x: number, y: number, palette: string[], count = 10, gravity = 90) => {
+      const now = Date.now();
+      for (let i = 0; i < count; i++) {
+        const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.5;
+        const speed = 22 + Math.random() * 44;
+        particlesRef.current.push({
+          id: `${now}_${i}_${Math.random()}`,
+          x,
+          y,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed - 22,
+          size: Math.random() > 0.4 ? 3 : 2,
+          color: palette[i % palette.length],
+          createdAt: now,
+          lifeMs: 520 + Math.random() * 280,
+          gravity,
+        });
+      }
+    },
+    []
+  );
+
+  // Orientation + Fullscreen listeners
+  useEffect(() => {
+    const onResize = () => {
+      setIsPortrait(window.innerHeight > window.innerWidth);
+    };
+    const onFsChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+    window.addEventListener('resize', onResize);
+    window.addEventListener('orientationchange', onResize);
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('orientationchange', onResize);
+      document.removeEventListener('fullscreenchange', onFsChange);
+    };
+  }, []);
+
+  useEffect(() => {
+    const interval = setInterval(() => setNowTick(Date.now()), 1000);
+    return () => clearInterval(interval);
+  }, []);
+
+  const toggleFullscreen = async () => {
+    if (!fullscreenSupported) return;
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      } else if (rootRef.current?.requestFullscreen) {
+        await rootRef.current.requestFullscreen();
+      } else {
+        await document.documentElement.requestFullscreen();
+      }
+    } catch {
+      // Browser declined fullscreen cleanly
+    }
+  };
+
+  const handleExit = async () => {
+    if (document.fullscreenElement) {
+      try {
+        await document.exitFullscreen();
+      } catch {
+        // ignore
+      }
+    }
+    onExitGame();
+  };
+
+  const interactWithPlot = useCallback(
+    async (plotIndex: number) => {
+      if (!activeFarm) return;
+      const rect = getPlotRect(plotIndex);
+      const plot = activeFarm.plots[plotIndex];
+      if (!plot) return;
+
+      farmerRef.current.swingUntilMs = Date.now() + 260;
+
+      if (isVisiting && visitingFarm) {
+        if (isAlliedWithVisited) {
+          const res = await helpWaterFriendFarm(visitingFarm);
+          showToast(res.message);
+          if (res.ok) {
+            addPopup(rect.cx, rect.y, '+18 ++COINS', '#7DD3FC');
+            spawnBurst(rect.cx, rect.cy, ['#38BDF8', '#BAE6FD', '#FFFFFF'], 12);
+          }
+          return;
+        }
+        const res = await attemptTheftOnFarm(visitingFarm, plotIndex);
+        showToast(res.message);
+        if (res.ok) {
+          addPopup(rect.cx, rect.y, 'Furtado!', '#FACC15');
+          spawnBurst(rect.cx, rect.cy, ['#FACC15', '#FEF08A', '#FB923C'], 12);
+        }
+        return;
+      }
+
+      const hasWindmill = activeFarm.buildings.some((b) => b.type === 'windmill');
+      if (plot.cropId) {
+        const state = getPlotProgress(
+          plot.plantedAtMs,
+          plot.cropId,
+          plot.watered,
+          plot.fertilized,
+          hasWindmill,
+          Date.now()
+        );
+        if (state.ready) {
+          const res = await harvestPlot(plotIndex);
+          showToast(res.message);
+          if (res.ok) {
+            addPopup(rect.cx, rect.y, `+${res.coinsGain} ++COINS`, '#FEF08A');
+            spawnBurst(rect.cx, rect.cy, ['#FACC15', '#4ADE80', '#FEF9C3'], 14);
+          }
+          return;
+        }
+        if (activeTool === 'fertilizer') {
+          const res = await fertilizePlot(plotIndex);
+          showToast(res.message);
+          if (res.ok) {
+            addPopup(rect.cx, rect.y, 'Adubado!', '#FBBF24');
+            spawnBurst(rect.cx, rect.cy, ['#FACC15', '#FDE047', '#D97706'], 10);
+          }
+          return;
+        }
+        if (!plot.watered || activeTool === 'water') {
+          const res = await waterPlot(plotIndex);
+          showToast(res.message);
+          if (res.ok) {
+            addPopup(rect.cx, rect.y, 'Regado!', '#7DD3FC');
+            spawnBurst(rect.cx, rect.cy, ['#38BDF8', '#7DD3FC', '#E0F2FE'], 12);
+          }
+          return;
+        }
+        showToast(`${CROP_CATALOG[plot.cropId].name}: pronto em ${state.remainingSec}s`);
+        return;
+      }
+
+      const res = await plantCrop(plotIndex, selectedSeed);
+      showToast(res.message);
+      if (res.ok) {
+        addPopup(rect.cx, rect.y, 'Plantado!', '#86EFAC');
+        spawnBurst(rect.cx, rect.cy, ['#92400E', '#B45309', '#86EFAC'], 9);
+      }
+    },
+    [
+      activeFarm,
+      isVisiting,
+      visitingFarm,
+      isAlliedWithVisited,
+      helpWaterFriendFarm,
+      attemptTheftOnFarm,
+      activeTool,
+      harvestPlot,
+      fertilizePlot,
+      waterPlot,
+      plantCrop,
+      selectedSeed,
+      showToast,
+      addPopup,
+      spawnBurst,
+    ]
+  );
+
+  const interactWithAnimal = useCallback(
+    async (animalId: string) => {
+      if (isVisiting) {
+        showToast('Apenas o dono da fazenda pode coletar os animais!');
+        return;
+      }
+      const animal = activeFarm?.animals.find((a) => a.id === animalId);
+      if (!animal) return;
+      farmerRef.current.swingUntilMs = Date.now() + 220;
+      const res = await collectAnimal(animalId);
+      showToast(res.message);
+      if (res.ok) {
+        addPopup(animal.x, animal.y - 18, '+1 Produto', '#FEF08A');
+        spawnBurst(animal.x, animal.y - 8, ['#FB7185', '#FEF08A', '#FFFFFF'], 10, 45);
+      }
+    },
+    [isVisiting, activeFarm, collectAnimal, showToast, addPopup, spawnBurst]
+  );
+
+  const interactWithHotspot = useCallback(
+    (id: WorldHotspotId) => {
+      playFarmSfx('open');
+      if (id === 'shipping_bin') {
+        setActivePanel('inventory');
+      } else if (id === 'notice_board') {
+        setActivePanel('missions');
+      } else if (id === 'mailbox') {
+        setActivePanel('mailbox');
+      } else if (id === 'farmhouse') {
+        const harvested = myFarm?.stats.harvested ?? 0;
+        const planted = myFarm?.stats.planted ?? 0;
+        showToast(
+          `${myFarm?.farmName || 'Sua Casa'}: ${planted} sementes plantadas e ${harvested} colheitas feitas!`
+        );
+      }
+    },
+    [myFarm, showToast]
+  );
+
+  // Refs to latest handlers for 60fps arrival callbacks
+  const interactPlotRef = useRef(interactWithPlot);
+  const interactAnimalRef = useRef(interactWithAnimal);
+  const interactHotspotRef = useRef(interactWithHotspot);
+  useEffect(() => {
+    interactPlotRef.current = interactWithPlot;
+    interactAnimalRef.current = interactWithAnimal;
+    interactHotspotRef.current = interactWithHotspot;
+  }, [interactWithPlot, interactAnimalRef, interactHotspotRef, interactWithAnimal, interactWithHotspot]);
+
+  const triggerFarmerAction = useCallback(() => {
+    if (selectedAnimalId) {
+      interactWithAnimal(selectedAnimalId);
+      return;
+    }
+    if (selectedPlotIndex !== null) {
+      interactWithPlot(selectedPlotIndex);
+    }
+  }, [selectedAnimalId, selectedPlotIndex, interactWithAnimal, interactWithPlot]);
+
+  // Keyboard controls (WASD / Arrows + Space/Enter/E + 1-4 tools + 5-0 seeds + Escape)
+  const ownedSeeds = useMemo(
+    () =>
+      myFarm
+        ? (Object.keys(CROP_CATALOG) as CropId[]).filter(
+            (id) => (myFarm.inventory[`seed_${id}`] || 0) > 0
+          )
+        : [],
+    [myFarm]
+  );
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (e.key === 'Escape') {
+        if (activePanel) setActivePanel(null);
+        return;
+      }
+      if (activePanel) return;
+      const key = e.key.toLowerCase();
+      keysPressedRef.current[key] = true;
+      if (e.key === ' ' || e.key === 'Enter' || key === 'e') {
+        e.preventDefault();
+        triggerFarmerAction();
+      } else if (e.key === '1') setActiveTool('hand');
+      else if (e.key === '2') setActiveTool('water');
+      else if (e.key === '3') setActiveTool('fertilizer');
+      else if (e.key === '4') setActiveTool('seed');
+      else if (['5', '6', '7', '8', '9', '0'].includes(e.key)) {
+        const idx = e.key === '0' ? 5 : Number(e.key) - 5;
+        if (ownedSeeds[idx]) {
+          setSelectedSeed(ownedSeeds[idx]);
+          setActiveTool('seed');
+        }
+      }
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      keysPressedRef.current[e.key.toLowerCase()] = false;
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, [activePanel, triggerFarmerAction, ownedSeeds]);
+
+  // Main 60fps Canvas Render, Smooth Walk-To-Target & Particles Loop
+  useEffect(() => {
+    let rafId = 0;
+    let lastTs = performance.now();
+
+    const loop = (ts: number) => {
+      const dt = Math.min(0.05, (ts - lastTs) / 1000);
+      lastTs = ts;
+
+      const canvas = canvasRef.current;
+      const box = canvasBoxRef.current;
+      if (canvas && box && activeFarm) {
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        const bw = Math.max(200, box.clientWidth);
+        const bh = Math.max(180, box.clientHeight);
+        if (canvas.width !== Math.round(bw * dpr) || canvas.height !== Math.round(bh * dpr)) {
+          canvas.width = Math.round(bw * dpr);
+          canvas.height = Math.round(bh * dpr);
+        }
+
+        const keys = keysPressedRef.current;
+        let dx = dpadDirRef.current.dx;
+        let dy = dpadDirRef.current.dy;
+        if (keys['w'] || keys['arrowup']) dy -= 1;
+        if (keys['s'] || keys['arrowdown']) dy += 1;
+        if (keys['a'] || keys['arrowleft']) dx -= 1;
+        if (keys['d'] || keys['arrowright']) dx += 1;
+
+        const farmer = farmerRef.current;
+        if (dx !== 0 || dy !== 0) {
+          // Manual control cancels click-to-walk target
+          walkTargetRef.current = null;
+          const mag = Math.hypot(dx, dy);
+          const speed = 158;
+          farmer.x = Math.max(58, Math.min(WORLD_W - 24, farmer.x + (dx / mag) * speed * dt));
+          farmer.y = Math.max(134, Math.min(WORLD_H - 20, farmer.y + (dy / mag) * speed * dt));
+          if (dx < 0) farmer.facing = 'left';
+          if (dx > 0) farmer.facing = 'right';
+          farmer.moving = true;
+          farmer.actionTick += 1;
+
+          let bestPlot: number | null = null;
+          let bestPlotDist = 48;
+          activeFarm.plots.forEach((_, idx) => {
+            const r = getPlotRect(idx);
+            const dist = Math.hypot(farmer.x - r.cx, farmer.y - r.cy);
+            if (dist < bestPlotDist) {
+              bestPlotDist = dist;
+              bestPlot = idx;
+            }
+          });
+
+          let bestAnimal: string | null = null;
+          let bestAnimalDist = 44;
+          activeFarm.animals.forEach((a) => {
+            const dist = Math.hypot(farmer.x - a.x, farmer.y - a.y);
+            if (dist < bestAnimalDist) {
+              bestAnimalDist = dist;
+              bestAnimal = a.id;
+            }
+          });
+
+          if (bestAnimal && bestAnimalDist < bestPlotDist) {
+            setSelectedAnimalId(bestAnimal);
+            setSelectedPlotIndex(null);
+          } else if (bestPlot !== null) {
+            setSelectedPlotIndex(bestPlot);
+            setSelectedAnimalId(null);
+          }
+        } else if (walkTargetRef.current) {
+          const wt = walkTargetRef.current;
+          const tdx = wt.x - farmer.x;
+          const tdy = wt.y - farmer.y;
+          const dist = Math.hypot(tdx, tdy);
+          const speed = 195;
+
+          if (dist <= 6) {
+            farmer.x = wt.x;
+            farmer.y = wt.y;
+            farmer.moving = false;
+            walkTargetRef.current = null;
+            if (wt.kind === 'plot') {
+              void interactPlotRef.current(wt.index);
+            } else if (wt.kind === 'animal') {
+              void interactAnimalRef.current(wt.id);
+            } else if (wt.kind === 'hotspot') {
+              interactHotspotRef.current(wt.id);
+            }
+          } else {
+            farmer.x += (tdx / dist) * speed * dt;
+            farmer.y += (tdy / dist) * speed * dt;
+            if (Math.abs(tdx) > 1) farmer.facing = tdx >= 0 ? 'right' : 'left';
+            farmer.moving = true;
+            farmer.actionTick += 1;
+          }
+        } else {
+          farmer.moving = false;
+        }
+
+        const nowMs = Date.now();
+        popupsRef.current = popupsRef.current.filter((p) => nowMs - p.createdAt < 1150);
+        particlesRef.current = particlesRef.current.filter(
+          (pt) => nowMs - pt.createdAt < pt.lifeMs
+        );
+
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          ctx.fillStyle = '#4B9B3F';
+          ctx.fillRect(0, 0, bw, bh);
+
+          const scale = Math.min(bw / WORLD_W, bh / WORLD_H);
+          const offsetX = (bw - WORLD_W * scale) / 2;
+          const offsetY = (bh - WORLD_H * scale) / 2;
+          worldScaleRef.current = { scale, offsetX, offsetY };
+
+          ctx.save();
+          ctx.translate(offsetX, offsetY);
+          ctx.scale(scale, scale);
+
+          renderFarmWorld(ctx, {
+            plots: activeFarm.plots,
+            animals: activeFarm.animals,
+            buildings: activeFarm.buildings,
+            farmer: farmerRef.current,
+            selectedPlotIndex,
+            selectedAnimalId,
+            popups: popupsRef.current,
+            particles: particlesRef.current,
+            nowMs,
+            isVisiting,
+            hasAllianceWithHost: isAlliedWithVisited,
+            unreadEventsCount: isVisiting ? 0 : incomingEvents.length,
+          });
+          ctx.restore();
+        }
+      }
+
+      rafId = requestAnimationFrame(loop);
+    };
+
+    rafId = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(rafId);
+  }, [
+    activeFarm,
+    selectedPlotIndex,
+    selectedAnimalId,
+    isVisiting,
+    isAlliedWithVisited,
+    incomingEvents.length,
+  ]);
+
+  // Direct pointer/touch interaction on Canvas -> walk smoothly and act!
+  const handleCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!activeFarm || !canvasRef.current) return;
+    const rect = canvasRef.current.getBoundingClientRect();
+    const { scale, offsetX, offsetY } = worldScaleRef.current;
+    const wx = (e.clientX - rect.left - offsetX) / scale;
+    const wy = (e.clientY - rect.top - offsetY) / scale;
+
+    // 1. Check animals in pasture
+    for (const animal of activeFarm.animals) {
+      if (Math.hypot(wx - animal.x, wy - animal.y) <= 28) {
+        setSelectedAnimalId(animal.id);
+        setSelectedPlotIndex(null);
+        const targetX = Math.max(415, animal.x - 18);
+        const targetY = animal.y + 8;
+        if (Math.hypot(farmerRef.current.x - targetX, farmerRef.current.y - targetY) <= 28) {
+          interactWithAnimal(animal.id);
+        } else {
+          walkTargetRef.current = { kind: 'animal', id: animal.id, x: targetX, y: targetY };
+        }
+        return;
+      }
+    }
+
+    // 2. Check farm plots
+    for (let i = 0; i < activeFarm.plots.length; i++) {
+      const pr = getPlotRect(i);
+      if (wx >= pr.x - 4 && wx <= pr.x + pr.w + 4 && wy >= pr.y - 4 && wy <= pr.y + pr.h + 4) {
+        setSelectedPlotIndex(i);
+        setSelectedAnimalId(null);
+        const targetX = pr.cx;
+        const targetY = pr.cy + 14;
+        if (Math.hypot(farmerRef.current.x - targetX, farmerRef.current.y - targetY) <= 36) {
+          interactWithPlot(i);
+        } else {
+          walkTargetRef.current = { kind: 'plot', index: i, x: targetX, y: targetY };
+        }
+        return;
+      }
+    }
+
+    // 3. Check courtyard hotspots (Shipping Bin, Notice Board, Mailbox, Farmhouse)
+    const hs = getHotspotAt(wx, wy);
+    if (hs && !isVisiting) {
+      if (Math.hypot(farmerRef.current.x - hs.walkX, farmerRef.current.y - hs.walkY) <= 34) {
+        interactWithHotspot(hs.id);
+      } else {
+        walkTargetRef.current = { kind: 'hotspot', id: hs.id, x: hs.walkX, y: hs.walkY };
+      }
+      return;
+    }
+
+    // 4. Otherwise walk smoothly to tapped meadow location
+    walkTargetRef.current = {
+      kind: 'point',
+      x: Math.max(58, Math.min(WORLD_W - 24, wx)),
+      y: Math.max(134, Math.min(WORLD_H - 20, wy)),
+    };
+  };
+
+  if (!farmLoaded || !myFarm || !activeFarm) {
+    return (
+      <div className="fixed inset-0 z-50 bg-[#2C180B] text-[#FFF5DC] flex items-center justify-center p-6">
+        <div className="rounded-2xl bg-[#5C3317] border-4 border-[#F59E0B] px-8 py-6 text-center space-y-2 shadow-2xl">
+          <Sprout className="w-8 h-8 text-[#FDE047] mx-auto animate-bounce" />
+          <p className="font-display font-bold text-base">Preparando o Vale MAIS MAIS...</p>
+        </div>
+      </div>
+    );
+  }
+
+  const levelState = computeLevelState(myFarm.xp);
+  const dayInfo = getDayCycleInfo(nowTick);
+
+  const selectedPlot = selectedPlotIndex !== null ? activeFarm.plots[selectedPlotIndex] : null;
+  const hasWindmill = activeFarm.buildings.some((b) => b.type === 'windmill');
+  const selectedPlotStatus =
+    selectedPlot && selectedPlot.cropId
+      ? getPlotProgress(
+          selectedPlot.plantedAtMs,
+          selectedPlot.cropId,
+          selectedPlot.watered,
+          selectedPlot.fertilized,
+          hasWindmill,
+          nowTick
+        )
+      : null;
+
+  let primaryActionLabel = 'Interagir';
+  if (isVisiting) {
+    primaryActionLabel = isAlliedWithVisited ? 'Regar Aliado' : 'Furtar';
+  } else if (selectedAnimalId) {
+    primaryActionLabel = 'Coletar';
+  } else if (selectedPlotStatus) {
+    primaryActionLabel = selectedPlotStatus.ready
+      ? 'Colher!'
+      : !selectedPlot?.watered
+      ? 'Regar'
+      : 'Adubar';
+  } else if (selectedPlotIndex !== null) {
+    primaryActionLabel = `Plantar ${CROP_CATALOG[selectedSeed].name.split(' ')[0]}`;
+  }
+
+  const setDpad = (dx: number, dy: number) => {
+    dpadDirRef.current = { dx, dy };
+  };
+
+  const pendingAlliancesCount = alliances.filter(
+    (a) => a.status === 'pending' && a.recipientId === currentUser.uid
+  ).length;
+
+  const navButtons: Array<{
+    key: ModalPanel;
+    label: string;
+    icon: React.ReactNode;
+    badge?: number;
+  }> = [
+    { key: 'shop', label: 'Loja', icon: <ShoppingBag className="w-4 h-4" /> },
+    { key: 'inventory', label: 'Bolsa', icon: <Backpack className="w-4 h-4" /> },
+    { key: 'animals', label: 'Animais', icon: <PawPrint className="w-4 h-4" /> },
+    { key: 'buildings', label: 'Construir', icon: <Building2 className="w-4 h-4" /> },
+    { key: 'missions', label: 'Missões', icon: <Award className="w-4 h-4" /> },
+    {
+      key: 'social',
+      label: 'Visitas',
+      icon: <Users className="w-4 h-4" />,
+      badge: pendingAlliancesCount,
+    },
+    {
+      key: 'mailbox',
+      label: 'Correio',
+      icon: <Mail className="w-4 h-4" />,
+      badge: incomingEvents.length,
+    },
+  ];
+
+  const toolsList: Array<{ id: ToolType; label: string; keyHint: string; icon: React.ReactNode }> = [
+    { id: 'hand', label: 'Mão', keyHint: '1', icon: <Hand className="w-4 h-4" /> },
+    { id: 'water', label: 'Regador', keyHint: '2', icon: <Droplets className="w-4 h-4" /> },
+    {
+      id: 'fertilizer',
+      label: `Adubo (${myFarm.inventory.fertilizer || 0})`,
+      keyHint: '3',
+      icon: <Sparkles className="w-4 h-4" />,
+    },
+    { id: 'seed', label: 'Plantar', keyHint: '4', icon: <Sprout className="w-4 h-4" /> },
+  ];
+
+  return (
+    <div
+      ref={rootRef}
+      className="fixed inset-0 z-50 w-screen h-[100dvh] bg-[#2D180A] text-[#FFF5DC] flex flex-col overflow-hidden select-none"
+    >
+      {/* Stardew Wooden & Parchment Top HUD Bar */}
+      <header className="shrink-0 bg-gradient-to-b from-[#7C441E] to-[#582E12] border-b-2 border-[#3A1B08] px-3 sm:px-4 py-1.5 flex items-center justify-between gap-2 flex-wrap shadow-md">
+        {/* Left: Farmer Badge + Level/XP + Gold Pouch */}
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+          <div className="flex items-center gap-2 bg-[#F8E2B4] text-[#451A03] border-2 border-[#3A1B08] rounded-xl px-2.5 py-1 shadow-inner">
+            <img
+              src={currentUser.avatarUrl}
+              alt={currentUser.displayName}
+              referrerPolicy="no-referrer"
+              className="w-7 h-7 rounded-lg object-cover border border-[#854D27] shrink-0"
+            />
+            <div className="min-w-0">
+              <div className="text-xs font-display font-bold truncate max-w-[130px] sm:max-w-[190px]">
+                {isVisiting ? `Visitando: ${activeFarm.farmName}` : myFarm.farmName}
+              </div>
+              <div className="flex items-center gap-1.5 text-[10px] font-mono font-bold text-[#78350F] tabular-nums">
+                <span>Nv.{levelState.level}</span>
+                <span className="w-12 h-1.5 rounded-full bg-[#D9B98B] overflow-hidden inline-block">
+                  <span
+                    className="block h-full bg-[#16A34A]"
+                    style={{ width: `${levelState.progressPct}%` }}
+                  />
+                </span>
+                <span>{levelState.xpIntoLevel}/{levelState.xpForNext}</span>
+              </div>
+            </div>
+          </div>
+
+          {/* Stardew Gold Pouch (++COINS) */}
+          <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#3A1B08] border-2 border-[#D99B52] text-xs font-mono font-bold text-[#FDE047] tabular-nums shadow-inner">
+            <Coins className="w-4 h-4 text-[#FACC15]" />
+            <span>{myFarm.coins}</span>
+            <span className="text-[10px] text-[#FCD34D] hidden sm:inline">++COINS</span>
+          </div>
+        </div>
+
+        {/* Right: Stardew Clock/Phase + Utility Buttons */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          {/* Stardew Day-Phase Clock */}
+          <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[#F8E2B4] text-[#451A03] border-2 border-[#3A1B08] text-xs font-mono font-bold tabular-nums">
+            {dayInfo.phase === 'night' ? (
+              <Moon className="w-3.5 h-3.5 text-[#1E3A8A]" />
+            ) : dayInfo.phase === 'sunset' ? (
+              <Sunset className="w-3.5 h-3.5 text-[#EA580C]" />
+            ) : (
+              <Sun className="w-3.5 h-3.5 text-[#D97706]" />
+            )}
+            <span className="hidden sm:inline">{dayInfo.label}</span>
+            <span>{dayInfo.clockText}</span>
+          </div>
+
+          {isVisiting && (
+            <button
+              type="button"
+              onClick={() => {
+                setVisitingUid(null);
+                showToast('De volta à sua fazenda!');
+              }}
+              className="px-3 py-1.5 rounded-xl bg-[#16A34A] hover:bg-[#15803D] border-2 border-[#14532D] text-white text-xs font-bold cursor-pointer min-h-[36px]"
+            >
+              Minha Fazenda
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => {
+              const next = !muted;
+              setMuted(next);
+              setFarmSoundMuted(next);
+            }}
+            className="w-9 h-9 rounded-xl bg-[#3A1B08]/70 hover:bg-[#3A1B08] border border-[#D99B52]/50 flex items-center justify-center cursor-pointer"
+            aria-label={muted ? 'Ativar som' : 'Silenciar som'}
+            title={muted ? 'Ativar som' : 'Silenciar som'}
+          >
+            {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+          </button>
+
+          {fullscreenSupported && (
+            <button
+              type="button"
+              onClick={toggleFullscreen}
+              className="w-9 h-9 rounded-xl bg-[#3A1B08]/70 hover:bg-[#3A1B08] border border-[#D99B52]/50 flex items-center justify-center cursor-pointer"
+              aria-label={isFullscreen ? 'Sair da tela cheia' : 'Tela cheia'}
+              title={isFullscreen ? 'Sair da tela cheia' : 'Tela cheia'}
+            >
+              {isFullscreen ? (
+                <Minimize2 className="w-4 h-4" />
+              ) : (
+                <Maximize2 className="w-4 h-4" />
+              )}
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={handleExit}
+            className="px-3 py-1.5 rounded-xl bg-[#B91C1C] hover:bg-[#DC2626] border-2 border-[#7F1D1D] text-white text-xs font-bold flex items-center gap-1 cursor-pointer min-h-[36px]"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            <span>Sair</span>
+          </button>
+        </div>
+      </header>
+
+      {/* Main Responsive Playfield */}
+      <div className={`flex-1 min-h-0 flex ${isPortrait ? 'flex-col' : 'flex-row'}`}>
+        {/* Full Pixel-Art Valley Viewport */}
+        <div
+          ref={canvasBoxRef}
+          className="flex-1 min-w-0 min-h-0 relative bg-[#4B9B3F] overflow-hidden"
+        >
+          <canvas
+            ref={canvasRef}
+            onPointerDown={handleCanvasPointerDown}
+            className="w-full h-full block touch-none cursor-pointer"
+          />
+
+          {/* Stardew-style Parchment Dialogue / Alert Banner */}
+          {(bannerAlert || dialogueMsg) && (
+            <div className="absolute top-2.5 left-1/2 -translate-x-1/2 z-20 px-4 py-2 rounded-xl bg-[#FFF5DC]/95 border-2 border-[#5C3317] text-xs font-bold text-[#451A03] shadow-lg max-w-[92%] text-center">
+              {bannerAlert || dialogueMsg}
+            </div>
+          )}
+
+          {isVisiting && visitingFarm && (
+            <div className="absolute top-12 left-3 z-10 px-3 py-2 rounded-xl bg-[#FFF5DC]/95 border-2 border-[#5C3317] text-[#451A03] text-xs font-semibold flex items-center gap-2 shadow">
+              {isAlliedWithVisited ? (
+                <>
+                  <Handshake className="w-4 h-4 text-[#0066FF]" />
+                  <span>Aliado (+15% bônus) — toque para regar</span>
+                </>
+              ) : (
+                <>
+                  <Swords className="w-4 h-4 text-[#B45309]" />
+                  <span>Toque em um canteiro maduro para tentar furtar</span>
+                </>
+              )}
+            </div>
+          )}
+
+          {/* Landscape / Desktop Right-Side Compact Farm Menu Strip */}
+          {!isPortrait && (
+            <div className="absolute top-3 right-3 z-20 flex flex-col gap-1.5">
+              {navButtons.map((btn) => (
+                <button
+                  key={btn.key}
+                  type="button"
+                  onClick={() => {
+                    playFarmSfx('open');
+                    setActivePanel(btn.key);
+                  }}
+                  className="relative px-2.5 py-2 rounded-xl bg-[#F8E2B4]/95 hover:bg-[#FFFBEB] border-2 border-[#5C3317] text-[#451A03] text-xs font-bold flex items-center gap-1.5 shadow cursor-pointer min-h-[36px]"
+                >
+                  <span className="text-[#854D27]">{btn.icon}</span>
+                  <span>{btn.label}</span>
+                  {btn.badge && btn.badge > 0 ? (
+                    <span className="ml-auto px-1.5 py-0.2 rounded-full bg-[#DC2626] text-white text-[10px] font-mono">
+                      {btn.badge}
+                    </span>
+                  ) : null}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* Landscape Touch D-Pad (only on touchscreens / compact landscape) */}
+          {!isPortrait && (
+            <div className="lg:hidden absolute bottom-16 left-3 z-20 flex items-end gap-2">
+              <div className="grid grid-cols-3 gap-1 bg-[#5C3317]/85 p-1.5 rounded-2xl border-2 border-[#D99B52]">
+                <div />
+                <button
+                  type="button"
+                  onPointerDown={() => setDpad(0, -1)}
+                  onPointerUp={() => setDpad(0, 0)}
+                  onPointerLeave={() => setDpad(0, 0)}
+                  className="w-9 h-9 rounded-lg bg-[#F8E2B4]/90 active:bg-[#FACC15] text-[#451A03] flex items-center justify-center"
+                >
+                  <ArrowUp className="w-4 h-4" />
+                </button>
+                <div />
+                <button
+                  type="button"
+                  onPointerDown={() => setDpad(-1, 0)}
+                  onPointerUp={() => setDpad(0, 0)}
+                  onPointerLeave={() => setDpad(0, 0)}
+                  className="w-9 h-9 rounded-lg bg-[#F8E2B4]/90 active:bg-[#FACC15] text-[#451A03] flex items-center justify-center"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onPointerDown={() => setDpad(0, 1)}
+                  onPointerUp={() => setDpad(0, 0)}
+                  onPointerLeave={() => setDpad(0, 0)}
+                  className="w-9 h-9 rounded-lg bg-[#F8E2B4]/90 active:bg-[#FACC15] text-[#451A03] flex items-center justify-center"
+                >
+                  <ArrowDown className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onPointerDown={() => setDpad(1, 0)}
+                  onPointerUp={() => setDpad(0, 0)}
+                  onPointerLeave={() => setDpad(0, 0)}
+                  className="w-9 h-9 rounded-lg bg-[#F8E2B4]/90 active:bg-[#FACC15] text-[#451A03] flex items-center justify-center"
+                >
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Authentic Stardew Valley Wooden Bottom Hotbar (Landscape & Desktop) */}
+          {!isPortrait && (
+            <div className="absolute bottom-2.5 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 bg-[#7C441E]/95 border-2 border-[#3A1B08] p-1.5 rounded-2xl shadow-2xl max-w-[96%] overflow-x-auto">
+              {toolsList.map((t) => {
+                const active = activeTool === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => {
+                      playFarmSfx('click');
+                      setActiveTool(t.id);
+                    }}
+                    title={`${t.label} (${t.keyHint})`}
+                    className={`relative px-2.5 py-1.5 rounded-xl flex items-center gap-1.5 text-xs font-bold cursor-pointer whitespace-nowrap shrink-0 border-2 transition-transform ${
+                      active
+                        ? 'bg-[#FFF5DC] border-[#FACC15] text-[#451A03] -translate-y-0.5 shadow'
+                        : 'bg-[#F8E2B4]/85 border-[#5C3317] text-[#5C3317] hover:bg-[#FFF5DC]'
+                    }`}
+                  >
+                    <span className="text-[10px] font-mono opacity-65">{t.keyHint}</span>
+                    {t.icon}
+                    <span className="hidden sm:inline">{t.label}</span>
+                  </button>
+                );
+              })}
+
+              <div className="w-0.5 h-7 bg-[#3A1B08]/50 mx-0.5 shrink-0" />
+
+              {ownedSeeds.slice(0, 6).map((cid, idx) => {
+                const def = CROP_CATALOG[cid];
+                const count = myFarm.inventory[`seed_${cid}`] || 0;
+                const active = activeTool === 'seed' && selectedSeed === cid;
+                const keyNum = idx === 5 ? '0' : String(idx + 5);
+                return (
+                  <button
+                    key={cid}
+                    type="button"
+                    onClick={() => {
+                      playFarmSfx('click');
+                      setSelectedSeed(cid);
+                      setActiveTool('seed');
+                    }}
+                    title={`${def.name} (${keyNum})`}
+                    className={`relative px-2.5 py-1.5 rounded-xl flex items-center gap-1.5 text-xs font-bold cursor-pointer whitespace-nowrap shrink-0 border-2 transition-transform ${
+                      active
+                        ? 'bg-[#FFF5DC] border-[#16A34A] text-[#14532D] -translate-y-0.5 shadow'
+                        : 'bg-[#F8E2B4]/85 border-[#5C3317] text-[#451A03] hover:bg-[#FFF5DC]'
+                    }`}
+                  >
+                    <span
+                      className="w-2.5 h-2.5 rounded-full border border-[#451A03]/40 shrink-0"
+                      style={{ backgroundColor: def.colorPrimary }}
+                    />
+                    <span className="hidden md:inline">{def.name.split(' ')[0]}</span>
+                    <span className="font-mono text-[11px] text-[#9A3412]">x{count}</span>
+                  </button>
+                );
+              })}
+
+              <button
+                type="button"
+                onClick={triggerFarmerAction}
+                className="px-3 py-1.5 rounded-xl bg-[#16A34A] hover:bg-[#15803D] border-2 border-[#14532D] text-white text-xs font-bold cursor-pointer whitespace-nowrap shrink-0"
+              >
+                {primaryActionLabel} (Espaço)
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Portrait Mobile Warm Wooden Dock (Zero-Clipping Orientation Adaptation) */}
+        {isPortrait && (
+          <div className="shrink-0 bg-gradient-to-b from-[#6B3A18] to-[#4A250D] border-t-2 border-[#D99B52] p-2.5 space-y-2 pb-safe">
+            <div className="flex items-center justify-between gap-2">
+              {/* Touch D-Pad */}
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onPointerDown={() => setDpad(-1, 0)}
+                  onPointerUp={() => setDpad(0, 0)}
+                  onPointerLeave={() => setDpad(0, 0)}
+                  className="w-11 h-11 rounded-xl bg-[#F8E2B4] active:bg-[#FACC15] text-[#451A03] border-2 border-[#3A1B08] flex items-center justify-center"
+                  aria-label="Mover esquerda"
+                >
+                  <ArrowLeft className="w-5 h-5" />
+                </button>
+                <div className="flex flex-col gap-1">
+                  <button
+                    type="button"
+                    onPointerDown={() => setDpad(0, -1)}
+                    onPointerUp={() => setDpad(0, 0)}
+                    onPointerLeave={() => setDpad(0, 0)}
+                    className="w-11 h-9 rounded-xl bg-[#F8E2B4] active:bg-[#FACC15] text-[#451A03] border-2 border-[#3A1B08] flex items-center justify-center"
+                    aria-label="Mover cima"
+                  >
+                    <ArrowUp className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onPointerDown={() => setDpad(0, 1)}
+                    onPointerUp={() => setDpad(0, 0)}
+                    onPointerLeave={() => setDpad(0, 0)}
+                    className="w-11 h-9 rounded-xl bg-[#F8E2B4] active:bg-[#FACC15] text-[#451A03] border-2 border-[#3A1B08] flex items-center justify-center"
+                    aria-label="Mover baixo"
+                  >
+                    <ArrowDown className="w-4 h-4" />
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onPointerDown={() => setDpad(1, 0)}
+                  onPointerUp={() => setDpad(0, 0)}
+                  onPointerLeave={() => setDpad(0, 0)}
+                  className="w-11 h-11 rounded-xl bg-[#F8E2B4] active:bg-[#FACC15] text-[#451A03] border-2 border-[#3A1B08] flex items-center justify-center"
+                  aria-label="Mover direita"
+                >
+                  <ArrowRight className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* Action + Hotbar Seeds */}
+              <div className="flex-1 flex flex-col gap-1.5 min-w-0">
+                <button
+                  type="button"
+                  onClick={triggerFarmerAction}
+                  className="w-full py-2.5 px-3 rounded-xl bg-[#16A34A] active:bg-[#15803D] border-2 border-[#14532D] text-white text-xs font-bold cursor-pointer min-h-[44px] truncate shadow"
+                >
+                  {primaryActionLabel}
+                </button>
+                <div className="flex items-center gap-1 overflow-x-auto">
+                  {toolsList.map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setActiveTool(t.id)}
+                      className={`px-2 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap border flex items-center gap-1 ${
+                        activeTool === t.id
+                          ? 'bg-[#FFF5DC] border-[#FACC15] text-[#451A03]'
+                          : 'bg-[#3A1B08]/70 border-[#D99B52]/40 text-[#F8E2B4]'
+                      }`}
+                    >
+                      {t.icon}
+                    </button>
+                  ))}
+                  {ownedSeeds.slice(0, 4).map((cid) => (
+                    <button
+                      key={cid}
+                      type="button"
+                      onClick={() => {
+                        setSelectedSeed(cid);
+                        setActiveTool('seed');
+                      }}
+                      className={`px-2 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap border ${
+                        activeTool === 'seed' && selectedSeed === cid
+                          ? 'bg-[#FFF5DC] border-[#16A34A] text-[#14532D]'
+                          : 'bg-[#3A1B08]/70 border-[#D99B52]/40 text-[#F8E2B4]'
+                      }`}
+                    >
+                      {CROP_CATALOG[cid].name.split(' ')[0]} x{myFarm.inventory[`seed_${cid}`] || 0}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* Menu Strip */}
+            <div className="flex items-center gap-1.5 overflow-x-auto pt-0.5">
+              {navButtons.map((btn) => (
+                <button
+                  key={btn.key}
+                  type="button"
+                  onClick={() => {
+                    playFarmSfx('open');
+                    setActivePanel(btn.key);
+                  }}
+                  className="relative px-3 py-2 rounded-xl bg-[#F8E2B4] active:bg-[#FFFBEB] border-2 border-[#3A1B08] text-[#451A03] text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 min-h-[40px]"
+                >
+                  <span className="text-[#854D27]">{btn.icon}</span>
+                  <span>{btn.label}</span>
+                  {btn.badge && btn.badge > 0 ? (
+                    <span className="px-1.5 rounded-full bg-[#DC2626] text-white text-[10px] font-mono">
+                      {btn.badge}
+                    </span>
+                  ) : null}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Stardew Wooden & Parchment Modals */}
+      {activePanel && (
+        <div
+          onClick={() => setActivePanel(null)}
+          className="fixed inset-0 z-50 bg-[#1B0E06]/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-xl max-h-[86dvh] rounded-t-3xl sm:rounded-3xl bg-[#F6DFB0] border-4 border-[#5C3317] text-[#451A03] flex flex-col overflow-hidden shadow-2xl"
+          >
+            <div className="px-5 py-3.5 bg-gradient-to-b from-[#854D27] to-[#6B3A18] border-b-2 border-[#3A1B08] text-[#FFF5DC] flex items-center justify-between">
+              <div className="flex items-center gap-2 font-display font-bold text-base">
+                <span className="text-[#FDE047]">
+                  {navButtons.find((b) => b.key === activePanel)?.icon}
+                </span>
+                <span>
+                  {activePanel === 'shop' && 'Armazém & Sementes'}
+                  {activePanel === 'inventory' && 'Bolsa & Caixa de Vendas'}
+                  {activePanel === 'animals' && 'Cercado de Animais'}
+                  {activePanel === 'buildings' && 'Carpintaria & Construções'}
+                  {activePanel === 'missions' && 'Quadro de Missões'}
+                  {activePanel === 'social' && 'Visitas, Furtos & Alianças'}
+                  {activePanel === 'mailbox' && 'Caixa de Correio da Fazenda'}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActivePanel(null)}
+                className="w-9 h-9 rounded-full bg-[#3A1B08]/50 hover:bg-[#3A1B08] flex items-center justify-center cursor-pointer"
+                aria-label="Fechar"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-4 sm:p-5 overflow-y-auto space-y-3">
+              {/* SHOP */}
+              {activePanel === 'shop' && (
+                <>
+                  <div className="p-3.5 rounded-2xl bg-[#FFF7E2] border-2 border-[#C89B62] flex items-center justify-between gap-3">
+                    <div>
+                      <div className="text-sm font-bold">Adubo Turbo</div>
+                      <div className="text-xs text-[#78350F]">
+                        Acelera o crescimento em 25% (+8 XP)
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={async () => showToast((await buyFertilizer(2)).message)}
+                      className="px-3.5 py-2 rounded-xl bg-[#16A34A] hover:bg-[#15803D] border-2 border-[#14532D] text-white text-xs font-bold whitespace-nowrap cursor-pointer"
+                    >
+                      2x por 30 ++COINS
+                    </button>
+                  </div>
+
+                  {(Object.keys(CROP_CATALOG) as CropId[]).map((cid) => {
+                    const def = CROP_CATALOG[cid];
+                    const locked = levelState.level < def.unlockLevel;
+                    return (
+                      <div
+                        key={cid}
+                        className="p-3.5 rounded-2xl bg-[#FFF7E2] border-2 border-[#C89B62] flex items-center justify-between gap-3"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span
+                              className="w-3.5 h-3.5 rounded-full border border-[#451A03]/40 shrink-0"
+                              style={{ backgroundColor: def.colorPrimary }}
+                            />
+                            <span className="text-sm font-bold truncate">{def.name}</span>
+                            {locked && (
+                              <span className="text-[11px] font-mono font-bold text-[#B45309]">
+                                Nv. {def.unlockLevel}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs text-[#78350F] mt-0.5">
+                            {def.growSeconds}s · Vende por {def.sellPrice} ++COINS · +{def.xpReward} XP
+                          </p>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            disabled={locked}
+                            onClick={async () => showToast((await buySeed(cid, 1)).message)}
+                            className="px-3 py-2 rounded-xl bg-[#D97706] hover:bg-[#B45309] border-2 border-[#78350F] text-white text-xs font-bold cursor-pointer disabled:opacity-40"
+                          >
+                            1x ({def.seedCost})
+                          </button>
+                          <button
+                            type="button"
+                            disabled={locked}
+                            onClick={async () => showToast((await buySeed(cid, 5)).message)}
+                            className="px-3 py-2 rounded-xl bg-[#E5B87B] hover:bg-[#D4A15E] border-2 border-[#854D27] text-[#451A03] text-xs font-bold cursor-pointer disabled:opacity-40"
+                          >
+                            5x ({def.seedCost * 5})
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </>
+              )}
+
+              {/* INVENTORY & SHIPPING BIN */}
+              {activePanel === 'inventory' && (
+                <>
+                  <div className="space-y-2">
+                    <h4 className="text-xs font-bold text-[#78350F]">Produtos para Caixa de Vendas</h4>
+                    {Object.values(ANIMAL_CATALOG).map((aDef) => {
+                      const qty = myFarm.inventory[aDef.productKey] || 0;
+                      const hasBarn = myFarm.buildings.some((b) => b.type === 'barn');
+                      const unitPrice = hasBarn
+                        ? Math.round(aDef.sellPrice * 1.2)
+                        : aDef.sellPrice;
+                      return (
+                        <div
+                          key={aDef.productKey}
+                          className="p-3 rounded-2xl bg-[#FFF7E2] border-2 border-[#C89B62] flex items-center justify-between gap-3"
+                        >
+                          <div>
+                            <div className="text-sm font-bold">
+                              {aDef.productName}{' '}
+                              <span className="font-mono text-[#B45309]">x{qty}</span>
+                            </div>
+                            <div className="text-xs text-[#78350F]">
+                              Vale {unitPrice} ++COINS cada
+                            </div>
+                          </div>
+                          {qty > 0 && (
+                            <button
+                              type="button"
+                              onClick={async () =>
+                                showToast((await sellProduct(aDef.productKey, qty)).message)
+                              }
+                              className="px-3.5 py-2 rounded-xl bg-[#16A34A] hover:bg-[#15803D] border-2 border-[#14532D] text-white text-xs font-bold cursor-pointer"
+                            >
+                              Vender tudo (+{qty * unitPrice})
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div className="space-y-2 pt-2 border-t-2 border-[#C89B62]">
+                    <h4 className="text-xs font-bold text-[#78350F]">Sementes na Bolsa</h4>
+                    {ownedSeeds.length === 0 ? (
+                      <p className="text-xs text-[#78350F]">
+                        Nenhuma semente na bolsa. Visite o Armazém!
+                      </p>
+                    ) : (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {ownedSeeds.map((cid) => (
+                          <button
+                            key={cid}
+                            type="button"
+                            onClick={() => {
+                              setSelectedSeed(cid);
+                              setActiveTool('seed');
+                              setActivePanel(null);
+                            }}
+                            className="p-3 rounded-2xl bg-[#FFF7E2] hover:bg-[#FFFBEB] border-2 border-[#C89B62] flex items-center justify-between cursor-pointer text-left"
+                          >
+                            <div>
+                              <div className="text-xs font-bold">{CROP_CATALOG[cid].name}</div>
+                              <div className="text-[11px] text-[#15803D] font-semibold">
+                                Toque para equipar
+                              </div>
+                            </div>
+                            <span className="font-mono text-sm font-bold text-[#B45309]">
+                              x{myFarm.inventory[`seed_${cid}`] || 0}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+
+              {/* ANIMALS */}
+              {activePanel === 'animals' && (
+                <>
+                  <div className="space-y-2">
+                    <h4 className="text-xs font-bold text-[#78350F]">
+                      Seus Animais ({myFarm.animals.length}/12)
+                    </h4>
+                    {myFarm.animals.map((a) => {
+                      const def = ANIMAL_CATALOG[a.type];
+                      const elapsed = nowTick - a.lastCollectedMs;
+                      const ready = elapsed >= def.produceSeconds * 1000;
+                      const wait = Math.max(
+                        0,
+                        Math.ceil((def.produceSeconds * 1000 - elapsed) / 1000)
+                      );
+                      return (
+                        <div
+                          key={a.id}
+                          className="p-3 rounded-2xl bg-[#FFF7E2] border-2 border-[#C89B62] flex items-center justify-between gap-3"
+                        >
+                          <div>
+                            <div className="text-sm font-bold">{a.name}</div>
+                            <div className="text-xs text-[#78350F]">
+                              {def.productName} · {ready ? 'Pronto para coletar!' : `Em ${wait}s`}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={!ready}
+                            onClick={async () => showToast((await collectAnimal(a.id)).message)}
+                            className="px-3.5 py-2 rounded-xl bg-[#16A34A] hover:bg-[#15803D] border-2 border-[#14532D] text-white text-xs font-bold cursor-pointer disabled:opacity-40"
+                          >
+                            Coletar
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div className="space-y-2 pt-2 border-t-2 border-[#C89B62]">
+                    <h4 className="text-xs font-bold text-[#78350F]">Adotar Novos Animais</h4>
+                    {(Object.keys(ANIMAL_CATALOG) as AnimalType[]).map((t) => {
+                      const def = ANIMAL_CATALOG[t];
+                      const locked = levelState.level < def.unlockLevel;
+                      return (
+                        <div
+                          key={t}
+                          className="p-3 rounded-2xl bg-[#FFF7E2] border-2 border-[#C89B62] flex items-center justify-between gap-3"
+                        >
+                          <div>
+                            <div className="text-sm font-bold">
+                              {def.name}{' '}
+                              {locked && (
+                                <span className="text-xs font-mono text-[#B45309]">
+                                  (Nv. {def.unlockLevel})
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-xs text-[#78350F]">{def.description}</div>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={locked}
+                            onClick={async () => showToast((await buyAnimal(t)).message)}
+                            className="px-3.5 py-2 rounded-xl bg-[#D97706] hover:bg-[#B45309] border-2 border-[#78350F] text-white text-xs font-bold cursor-pointer whitespace-nowrap disabled:opacity-40"
+                          >
+                            {def.cost} ++COINS
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+
+              {/* BUILDINGS */}
+              {activePanel === 'buildings' &&
+                (Object.keys(BUILDING_CATALOG) as BuildingType[]).map((bType) => {
+                  const def = BUILDING_CATALOG[bType];
+                  const built = myFarm.buildings.some((b) => b.type === bType);
+                  const locked = levelState.level < def.unlockLevel;
+                  return (
+                    <div
+                      key={bType}
+                      className="p-3.5 rounded-2xl bg-[#FFF7E2] border-2 border-[#C89B62] flex items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <Hammer className="w-4 h-4 text-[#854D27]" />
+                          <span className="text-sm font-bold">{def.name}</span>
+                          {locked && (
+                            <span className="text-xs font-mono text-[#B45309]">
+                              Nv. {def.unlockLevel}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-xs font-bold text-[#15803D] mt-0.5">
+                          {def.bonusText}
+                        </div>
+                        <p className="text-xs text-[#78350F] mt-0.5">{def.description}</p>
+                      </div>
+                      {built ? (
+                        <span className="px-3 py-1.5 rounded-xl bg-[#DCFCE7] border-2 border-[#16A34A] text-[#15803D] text-xs font-bold shrink-0">
+                          Construído
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={locked}
+                          onClick={async () => showToast((await buyBuilding(bType)).message)}
+                          className="px-3.5 py-2 rounded-xl bg-[#D97706] hover:bg-[#B45309] border-2 border-[#78350F] text-white text-xs font-bold cursor-pointer shrink-0 disabled:opacity-40"
+                        >
+                          {def.cost} ++COINS
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+
+              {/* MISSIONS */}
+              {activePanel === 'missions' &&
+                FARM_MISSIONS.map((m) => {
+                  const claimed = Boolean(myFarm.missions[m.id]);
+                  const current =
+                    m.statKey === 'alliancesCount'
+                      ? activeAllyUids.length
+                      : myFarm.stats[m.statKey] || 0;
+                  const done = current >= m.target;
+                  const pct = Math.min(100, Math.round((current / m.target) * 100));
+                  return (
+                    <div
+                      key={m.id}
+                      className="p-3.5 rounded-2xl bg-[#FFF7E2] border-2 border-[#C89B62] space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <div className="text-sm font-bold">{m.title}</div>
+                          <div className="text-xs text-[#78350F]">{m.description}</div>
+                        </div>
+                        {claimed ? (
+                          <span className="text-xs font-bold text-[#15803D]">Resgatada</span>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={!done}
+                            onClick={async () => showToast((await claimMission(m.id)).message)}
+                            className="px-3.5 py-2 rounded-xl bg-[#16A34A] hover:bg-[#15803D] border-2 border-[#14532D] text-white text-xs font-bold cursor-pointer disabled:opacity-40 shrink-0"
+                          >
+                            +{m.rewardCoins} ++COINS
+                          </button>
+                        )}
+                      </div>
+                      <div className="h-2 rounded-full bg-[#E5C997] overflow-hidden">
+                        <div
+                          className="h-full bg-[#16A34A] transition-all"
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                      <div className="text-[11px] font-mono text-[#78350F] tabular-nums">
+                        Progresso: {Math.min(current, m.target)}/{m.target} · Prêmio: +{m.rewardXp} XP
+                      </div>
+                    </div>
+                  );
+                })}
+
+              {/* MAILBOX */}
+              {activePanel === 'mailbox' && (
+                <div className="space-y-2.5">
+                  {incomingEvents.length === 0 ? (
+                    <div className="p-6 text-center text-xs text-[#78350F] bg-[#FFF7E2] rounded-2xl border-2 border-[#C89B62]">
+                      Nenhuma carta nova no correio ainda. Visite fazendas do clube ou forme alianças!
+                    </div>
+                  ) : (
+                    incomingEvents.map((ev) => (
+                      <div
+                        key={ev.id}
+                        className="p-3.5 rounded-2xl bg-[#FFF7E2] border-2 border-[#C89B62] flex items-center gap-3"
+                      >
+                        <img
+                          src={ev.actorAvatarUrl}
+                          alt={ev.actorName}
+                          referrerPolicy="no-referrer"
+                          className="w-9 h-9 rounded-full object-cover border border-[#854D27] shrink-0"
+                        />
+                        <div className="min-w-0 text-xs">
+                          <span className="font-bold">{ev.actorName}</span>{' '}
+                          {ev.type === 'water_help'
+                            ? 'ajudou a regar suas plantações!'
+                            : ev.type === 'theft'
+                            ? `furtou ${ev.cropName || 'uma colheita'} da sua fazenda.`
+                            : 'visitou a sua fazenda.'}
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+
+              {/* VISITS, THEFTS & ALLIANCES */}
+              {activePanel === 'social' && (
+                <div className="space-y-3">
+                  {alliances
+                    .filter((a) => a.status === 'pending' && a.recipientId === currentUser.uid)
+                    .map((req) => {
+                      const sender = clubFarms.find((f) => f.uid === req.requesterId);
+                      return (
+                        <div
+                          key={req.id}
+                          className="p-3 rounded-2xl bg-[#DBEAFE] border-2 border-[#2563EB] flex items-center justify-between gap-3"
+                        >
+                          <div className="text-xs text-[#0B1730]">
+                            <strong>{sender?.displayName || 'Membro'}</strong> propôs uma Aliança (+15% bônus de colheita).
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => acceptAlliance(req.id)}
+                              className="px-3 py-1.5 rounded-xl bg-[#16A34A] text-white text-xs font-bold cursor-pointer"
+                            >
+                              Aceitar
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => removeAlliance(req.id)}
+                              className="px-3 py-1.5 rounded-xl bg-white border border-[#94A3B8] text-xs font-bold cursor-pointer"
+                            >
+                              Recusar
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+
+                  {clubFarms.filter((f) => f.uid !== currentUser.uid).length === 0 ? (
+                    <div className="p-6 text-center text-xs text-[#78350F] bg-[#FFF7E2] rounded-2xl border-2 border-[#C89B62]">
+                      Outros membros aparecerão aqui assim que entrarem no MAIS MAIS FARM!
+                    </div>
+                  ) : (
+                    clubFarms
+                      .filter((f) => f.uid !== currentUser.uid)
+                      .map((farm) => {
+                        const alliance = alliances.find((a) => a.users.includes(farm.uid));
+                        const hasShield = farm.buildings.some((b) => b.type === 'shield');
+                        return (
+                          <div
+                            key={farm.uid}
+                            className="p-3.5 rounded-2xl bg-[#FFF7E2] border-2 border-[#C89B62] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                          >
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2">
+                                <span className="text-sm font-bold truncate">
+                                  {farm.farmName}
+                                </span>
+                                {hasShield && (
+                                  <Shield
+                                    className="w-3.5 h-3.5 text-[#0066FF]"
+                                    aria-label="Possui Torre Anti-Furto"
+                                  />
+                                )}
+                              </div>
+                              <div className="text-xs font-mono text-[#78350F]">
+                                @{farm.username} · Nv. {farm.level} · {farm.coins} ++COINS
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-2 flex-wrap shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setVisitingUid(farm.uid);
+                                  setActivePanel(null);
+                                  showToast(`Visitando ${farm.farmName}`);
+                                }}
+                                className="px-3 py-2 rounded-xl bg-[#D97706] hover:bg-[#B45309] border-2 border-[#78350F] text-white text-xs font-bold cursor-pointer"
+                              >
+                                Visitar Fazenda
+                              </button>
+
+                              {alliance?.status === 'active' ? (
+                                <button
+                                  type="button"
+                                  onClick={() => removeAlliance(alliance.id)}
+                                  className="px-3 py-2 rounded-xl bg-[#DCFCE7] border-2 border-[#16A34A] text-[#15803D] text-xs font-bold flex items-center gap-1 cursor-pointer"
+                                >
+                                  <Handshake className="w-3.5 h-3.5" />
+                                  Aliados
+                                </button>
+                              ) : alliance?.status === 'pending' ? (
+                                <span className="px-3 py-2 rounded-xl bg-[#E5C997] text-xs font-bold text-[#78350F]">
+                                  Pendente
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => sendAllianceRequest(farm.uid)}
+                                  className="px-3 py-2 rounded-xl bg-[#E5B87B] hover:bg-[#D4A15E] border-2 border-[#854D27] text-[#451A03] text-xs font-bold flex items-center gap-1 cursor-pointer"
+                                >
+                                  <Handshake className="w-3.5 h-3.5" />
+                                  Propor Aliança
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

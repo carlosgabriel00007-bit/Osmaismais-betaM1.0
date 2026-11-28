@@ -256,6 +256,63 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["reporterId", "targetType", "targetId", "reason", "status", "createdAt", "updatedAt"]
+    },
+    "FarmProfile": {
+      "title": "FarmProfile",
+      "description": "Persistent MAIS MAIS FARM state per member.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "username": { "type": "string", "minLength": 3, "maxLength": 24 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "avatarUrl": { "type": "string", "maxLength": 350000 },
+        "farmName": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "coins": { "type": "integer" },
+        "xp": { "type": "integer" },
+        "level": { "type": "integer" },
+        "plots": { "type": "array" },
+        "animals": { "type": "array" },
+        "buildings": { "type": "array" },
+        "inventory": { "type": "object" },
+        "missions": { "type": "object" },
+        "stats": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "username", "displayName", "avatarUrl", "farmName", "coins", "xp", "level", "plots", "animals", "buildings", "inventory", "missions", "stats", "createdAt", "updatedAt"]
+    },
+    "FarmAlliance": {
+      "title": "FarmAlliance",
+      "description": "Mutual farm alliance between two members.",
+      "type": "object",
+      "properties": {
+        "users": { "type": "array" },
+        "requesterId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "recipientId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "status": { "type": "string", "enum": ["pending", "active"] },
+        "bonusPct": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["users", "requesterId", "recipientId", "status", "bonusPct", "createdAt", "updatedAt"]
+    },
+    "FarmEvent": {
+      "title": "FarmEvent",
+      "description": "Cross-farm visit, water help, or theft event.",
+      "type": "object",
+      "properties": {
+        "targetUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 50 },
+        "actorAvatarUrl": { "type": "string", "maxLength": 350000 },
+        "type": { "type": "string", "enum": ["visit", "water_help", "theft"] },
+        "coinsDelta": { "type": "integer" },
+        "plotIndex": { "type": "integer" },
+        "cropName": { "type": "string", "maxLength": 40 },
+        "applied": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["targetUid", "actorUid", "actorName", "actorAvatarUrl", "type", "coinsDelta", "plotIndex", "cropName", "applied", "createdAt"]
     }
   },
   "firestore": {
@@ -326,6 +383,18 @@
     "/reports/{reportId}": {
       "schema": { "$ref": "#/entities/Report" },
       "description": "Moderation reports for admins."
+    },
+    "/farm_profiles/{userId}": {
+      "schema": { "$ref": "#/entities/FarmProfile" },
+      "description": "Persistent MAIS MAIS FARM player progress."
+    },
+    "/farm_alliances/{allianceId}": {
+      "schema": { "$ref": "#/entities/FarmAlliance" },
+      "description": "Mutual alliances between club farms."
+    },
+    "/farm_events/{eventId}": {
+      "schema": { "$ref": "#/entities/FarmEvent" },
+      "description": "Visit, watering help, and theft events between farms."
     }
   }
 }

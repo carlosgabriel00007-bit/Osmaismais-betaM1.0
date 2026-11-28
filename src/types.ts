@@ -166,4 +166,4 @@ export interface ReportItem {
   updatedAt?: Timestamp;
 }
 
-export type ActiveTab = 'feed' | 'explore' | 'messages' | 'notifications' | 'profile' | 'admin';
+export type ActiveTab = 'feed' | 'explore' | 'games' | 'messages' | 'notifications' | 'profile' | 'admin';
