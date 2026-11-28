@@ -13,7 +13,7 @@ import {
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import { NotificationItem, NotificationType } from '../types';
 import { formatRelativeTime } from '../utils/image';
-import { MemberAvatar } from './Y2KStar';
+import { MemberAvatar, Y2KStar } from './Y2KStar';
 
 interface NotificationsViewProps {
   notifications: NotificationItem[];
@@ -26,6 +26,7 @@ const ICON_MAP: Record<NotificationType, React.ReactNode> = {
   friend_request: <UserPlus className="w-4 h-4 text-[#0066FF]" />,
   friend_accept: <UserCheck className="w-4 h-4 text-[#0066FF]" />,
   message: <MessageSquare className="w-4 h-4 text-[#0066FF]" />,
+  star: <Y2KStar className="w-4 h-4 text-[#0066FF]" />,
   system: <Bell className="w-4 h-4 text-[#0066FF]" />,
 };
 
@@ -35,6 +36,7 @@ const LABEL_MAP: Record<NotificationType, string> = {
   friend_request: 'enviou um pedido de amizade',
   friend_accept: 'aceitou seu pedido de amizade',
   message: 'enviou uma mensagem privada',
+  star: 'enviou uma estrela Y2K para você',
   system: 'enviou um aviso do clube',
 };
 

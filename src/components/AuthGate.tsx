@@ -16,12 +16,11 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import {
-  CheckCircle2,
+  Eye,
+  EyeOff,
   KeyRound,
   Lock,
   LogOut,
-  Mail,
-  RefreshCw,
   ShieldCheck,
   UserPlus,
 } from 'lucide-react';
@@ -51,11 +50,11 @@ export const AuthGate: React.FC<AuthGateProps> = ({
   authUser,
   needsOnboarding,
   onOnboardingComplete,
-  onRefreshUser,
 }) => {
   const [mode, setMode] = useState<'login' | 'invite'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [inviteCode, setInviteCode] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [username, setUsername] = useState('');
@@ -65,7 +64,8 @@ export const AuthGate: React.FC<AuthGateProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
 
-  const isBootstrapAdmin = authUser?.email === BOOTSTRAP_ADMIN_EMAIL;
+  const isBootstrapEmail = authUser?.email === BOOTSTRAP_ADMIN_EMAIL;
+  const isVerifiedBootstrapAdmin = Boolean(isBootstrapEmail && authUser?.emailVerified);
 
   useEffect(() => {
     if (authUser) {
@@ -93,13 +93,13 @@ export const AuthGate: React.FC<AuthGateProps> = ({
     const code = (err as { code?: string })?.code || '';
     const msg = err instanceof Error ? err.message : String(err);
     if (code === 'auth/operation-not-allowed') {
-      return 'O login por E-mail/Senha ainda não foi ativado no Console do Firebase (Authentication > Sign-in method > E-mail/senha). Você pode ativá-lo lá ou entrar com o Google abaixo.';
+      return 'O login por E-mail/Senha ainda não foi ativado no Console do Firebase (Authentication > Sign-in method > E-mail/senha). Ative essa opção no Firebase ou entre com o Google abaixo.';
     }
     if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
-      return 'E-mail ou senha inválidos.';
+      return 'E-mail ou senha incorretos. Confira seus dados ou use "Esqueci a senha".';
     }
     if (code === 'auth/email-already-in-use') {
-      return 'Este e-mail já está cadastrado. Use a aba Entrar.';
+      return 'Este e-mail já está cadastrado. Use a aba "Entrar" para acessar com sua senha.';
     }
     if (code === 'auth/weak-password') {
       return 'A senha precisa ter pelo menos 6 caracteres.';
@@ -114,6 +114,97 @@ export const AuthGate: React.FC<AuthGateProps> = ({
       return 'Muitas tentativas seguidas. Aguarde alguns instantes e tente novamente.';
     }
     return msg;
+  };
+
+  const commitOnboardingProfile = async (
+    user: User,
+    cleanCode: string,
+    cleanName: string,
+    cleanUser: string,
+    cleanBio: string
+  ) => {
+    const verifiedBootstrap =
+      user.email === BOOTSTRAP_ADMIN_EMAIL && user.emailVerified;
+
+    const usernameRef = doc(db, 'usernames', cleanUser);
+    const usernameSnap = await getDoc(usernameRef);
+    if (usernameSnap.exists() && usernameSnap.data()?.uid !== user.uid) {
+      throw new Error(`USERNAME_TAKEN:@${cleanUser}`);
+    }
+
+    if (!verifiedBootstrap) {
+      const inviteSnap = await getDoc(doc(db, 'invites', cleanCode));
+      if (!inviteSnap.exists() || inviteSnap.data()?.status !== 'active') {
+        throw new Error('INVALID_INVITE');
+      }
+    }
+
+    const batch = writeBatch(db);
+    const now = serverTimestamp();
+
+    batch.set(doc(db, 'users_private', user.uid), {
+      uid: user.uid,
+      email: user.email || '',
+      inviteCodeUsed: verifiedBootstrap ? 'BOOTSTRAP-ADMIN' : cleanCode,
+      notifyLikes: true,
+      notifyComments: true,
+      notifyMessages: true,
+      notifyFriends: true,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    batch.set(doc(db, 'users_public', user.uid), {
+      uid: user.uid,
+      username: cleanUser,
+      displayName: cleanName,
+      bio: cleanBio.trim().slice(0, 240),
+      avatarUrl: user.photoURL || ASSET_DEFAULT_AVATAR,
+      coverUrl: ASSET_DEFAULT_COVER,
+      moodText: 'Online no clube',
+      isPrivate: false,
+      showFriendsList: true,
+      allowMessagesFrom: 'everyone',
+      role: verifiedBootstrap ? 'admin' : 'member',
+      status: 'active',
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    batch.set(usernameRef, {
+      uid: user.uid,
+      createdAt: now,
+    });
+
+    if (verifiedBootstrap) {
+      batch.set(doc(db, 'admins', user.uid), {
+        uid: user.uid,
+        email: user.email || BOOTSTRAP_ADMIN_EMAIL,
+        grantedBy: user.uid,
+        createdAt: now,
+      });
+      batch.set(
+        doc(db, 'club_config', 'main'),
+        {
+          clubName: 'OS MAIS MAIS',
+          announcement:
+            'Bem-vindo ao clube privado OS MAIS MAIS. Respeite os membros e aproveite o espaço.',
+          allowMemberPosts: true,
+          updatedByUid: user.uid,
+          updatedAt: now,
+        },
+        { merge: true }
+      );
+    } else {
+      batch.update(doc(db, 'invites', cleanCode), {
+        status: 'used',
+        usedByUid: user.uid,
+        usedAt: now,
+      });
+    }
+
+    await batch.commit();
+    localStorage.removeItem(getStorageKey(user.uid));
   };
 
   const handleLogin = async (e: React.FormEvent) => {
@@ -212,8 +303,28 @@ export const AuthGate: React.FC<AuthGateProps> = ({
       };
       localStorage.setItem(getStorageKey(cred.user.uid), JSON.stringify(pending));
 
-      await sendEmailVerification(cred.user);
-      setInfoMsg('Conta criada! Enviamos um link de verificação para o seu e-mail.');
+      // Create the club profile immediately without blocking on email verification
+      try {
+        await commitOnboardingProfile(
+          cred.user,
+          cleanCode,
+          cleanName,
+          cleanUser,
+          bio
+        );
+        // Send verification email quietly in background (non-blocking)
+        sendEmailVerification(cred.user).catch(() => {});
+        onOnboardingComplete();
+      } catch (profileErr) {
+        if (profileErr instanceof Error && profileErr.message.startsWith('USERNAME_TAKEN:')) {
+          const taken = profileErr.message.replace('USERNAME_TAKEN:', '');
+          setErrorMsg(`O ${taken} já está em uso. Escolha outro @username para finalizar.`);
+        } else if (profileErr instanceof Error && profileErr.message === 'INVALID_INVITE') {
+          setErrorMsg('Convite inválido, já utilizado ou revogado.');
+        } else {
+          setErrorMsg(mapAuthError(profileErr));
+        }
+      }
     } catch (err) {
       setErrorMsg(mapAuthError(err));
     } finally {
@@ -239,205 +350,33 @@ export const AuthGate: React.FC<AuthGateProps> = ({
       setErrorMsg('O @username deve ter entre 3 e 24 caracteres (a-z, 0-9, _).');
       return;
     }
-    if (!isBootstrapAdmin && cleanCode.length < 6) {
+    if (!isVerifiedBootstrapAdmin && cleanCode.length < 6) {
       setErrorMsg('Informe um código de convite ativo para ingressar no clube.');
       return;
     }
 
     setLoading(true);
     try {
-      // Check username uniqueness
-      const usernameRef = doc(db, 'usernames', cleanUser);
-      const usernameSnap = await getDoc(usernameRef);
-      if (usernameSnap.exists() && usernameSnap.data()?.uid !== authUser.uid) {
-        setErrorMsg(`O @${cleanUser} já está em uso por outro membro. Escolha outro.`);
-        setLoading(false);
-        return;
-      }
-
-      if (!isBootstrapAdmin) {
-        const inviteSnap = await getDoc(doc(db, 'invites', cleanCode));
-        if (!inviteSnap.exists() || inviteSnap.data()?.status !== 'active') {
-          setErrorMsg('Convite inválido, já utilizado ou revogado.');
-          setLoading(false);
-          return;
-        }
-      }
-
-      const batch = writeBatch(db);
-      const now = serverTimestamp();
-
-      batch.set(doc(db, 'users_private', authUser.uid), {
-        uid: authUser.uid,
-        email: authUser.email || '',
-        inviteCodeUsed: isBootstrapAdmin ? 'BOOTSTRAP-ADMIN' : cleanCode,
-        notifyLikes: true,
-        notifyComments: true,
-        notifyMessages: true,
-        notifyFriends: true,
-        createdAt: now,
-        updatedAt: now,
-      });
-
-      batch.set(doc(db, 'users_public', authUser.uid), {
-        uid: authUser.uid,
-        username: cleanUser,
-        displayName: cleanName,
-        bio: bio.trim().slice(0, 240),
-        avatarUrl: authUser.photoURL || ASSET_DEFAULT_AVATAR,
-        coverUrl: ASSET_DEFAULT_COVER,
-        isPrivate: false,
-        showFriendsList: true,
-        allowMessagesFrom: 'everyone',
-        role: isBootstrapAdmin ? 'admin' : 'member',
-        status: 'active',
-        createdAt: now,
-        updatedAt: now,
-      });
-
-      batch.set(usernameRef, {
-        uid: authUser.uid,
-        createdAt: now,
-      });
-
-      if (isBootstrapAdmin) {
-        batch.set(doc(db, 'admins', authUser.uid), {
-          uid: authUser.uid,
-          email: authUser.email || BOOTSTRAP_ADMIN_EMAIL,
-          grantedBy: authUser.uid,
-          createdAt: now,
-        });
-        batch.set(
-          doc(db, 'club_config', 'main'),
-          {
-            clubName: 'OS MAIS MAIS',
-            announcement: 'Bem-vindo ao clube privado OS MAIS MAIS. Respeite os membros e aproveite o espaço.',
-            allowMemberPosts: true,
-            updatedByUid: authUser.uid,
-            updatedAt: now,
-          },
-          { merge: true }
-        );
-      } else {
-        batch.update(doc(db, 'invites', cleanCode), {
-          status: 'used',
-          usedByUid: authUser.uid,
-          usedAt: now,
-        });
-      }
-
-      await batch.commit();
-      localStorage.removeItem(getStorageKey(authUser.uid));
+      await commitOnboardingProfile(authUser, cleanCode, cleanName, cleanUser, bio);
       onOnboardingComplete();
     } catch (err) {
-      if (err instanceof Error && err.message.includes('Missing or insufficient permissions')) {
-        handleFirestoreError(err, OperationType.WRITE, 'users_public');
+      if (err instanceof Error && err.message.startsWith('USERNAME_TAKEN:')) {
+        const taken = err.message.replace('USERNAME_TAKEN:', '');
+        setErrorMsg(`O ${taken} já está em uso por outro membro. Escolha outro.`);
+      } else if (err instanceof Error && err.message === 'INVALID_INVITE') {
+        setErrorMsg('Convite inválido, já utilizado ou revogado.');
+      } else {
+        if (err instanceof Error && err.message.includes('Missing or insufficient permissions')) {
+          handleFirestoreError(err, OperationType.WRITE, 'users_public');
+        }
+        setErrorMsg(mapAuthError(err));
       }
-      setErrorMsg(mapAuthError(err));
     } finally {
       setLoading(false);
     }
   };
 
-  // State 1: Signed in, awaiting email verification
-  if (authUser && !authUser.emailVerified) {
-    return (
-      <div className="min-h-screen flex items-center justify-center p-4 sm:p-8">
-        <div className="y2k-chrome-surface max-w-md w-full rounded-3xl p-6 sm:p-8 space-y-5">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2.5 text-[#0066FF]">
-              <Y2KStar className="w-6 h-6" />
-              <span className="font-display font-bold text-lg tracking-tight text-[#0B1730]">
-                OS MAIS MAIS
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => signOut(auth)}
-              className="text-xs font-medium text-[#475569] hover:text-[#0B1730] flex items-center gap-1.5 min-h-[40px] px-2 cursor-pointer"
-            >
-              <LogOut className="w-4 h-4" />
-              Sair
-            </button>
-          </div>
-
-          <div className="space-y-2">
-            <div className="w-12 h-12 rounded-2xl bg-[#0066FF]/10 text-[#0066FF] flex items-center justify-center">
-              <Mail className="w-6 h-6" />
-            </div>
-            <h1 className="text-2xl font-display font-bold text-[#0B1730]">
-              Confirme seu e-mail
-            </h1>
-            <p className="text-sm text-[#475569] leading-relaxed">
-              Para manter a segurança do clube, clique no link de verificação enviado para{' '}
-              <strong className="text-[#0B1730]">{authUser.email}</strong>. Depois, toque no botão abaixo.
-            </p>
-          </div>
-
-          {errorMsg && (
-            <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700">
-              {errorMsg}
-            </div>
-          )}
-          {infoMsg && (
-            <div className="p-3 rounded-xl bg-blue-50 border border-blue-200 text-xs text-[#0047CC]">
-              {infoMsg}
-            </div>
-          )}
-
-          <div className="space-y-3 pt-1">
-            <button
-              type="button"
-              disabled={loading}
-              onClick={async () => {
-                setLoading(true);
-                setErrorMsg(null);
-                setInfoMsg(null);
-                try {
-                  await onRefreshUser();
-                  if (!auth.currentUser?.emailVerified) {
-                    setInfoMsg('Ainda não detectamos a confirmação. Verifique sua caixa de entrada e clique no link.');
-                  }
-                } catch (err) {
-                  setErrorMsg(mapAuthError(err));
-                } finally {
-                  setLoading(false);
-                }
-              }}
-              className="y2k-glossy-btn w-full py-3 px-4 rounded-xl text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer min-h-[44px]"
-            >
-              <CheckCircle2 className="w-4 h-4" />
-              Já verifiquei meu e-mail
-            </button>
-
-            <button
-              type="button"
-              disabled={loading}
-              onClick={async () => {
-                setLoading(true);
-                setErrorMsg(null);
-                setInfoMsg(null);
-                try {
-                  await sendEmailVerification(authUser);
-                  setInfoMsg('Novo link de verificação enviado.');
-                } catch (err) {
-                  setErrorMsg(mapAuthError(err));
-                } finally {
-                  setLoading(false);
-                }
-              }}
-              className="y2k-silver-btn w-full py-3 px-4 rounded-xl text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer min-h-[44px]"
-            >
-              <RefreshCw className="w-4 h-4" />
-              Reenviar e-mail de verificação
-            </button>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  // State 2: Verified user needing profile onboarding (Bootstrap Admin or Invited Member)
+  // State 1: Signed-in user needing profile onboarding (no blocking on email verification!)
   if (authUser && needsOnboarding) {
     return (
       <div className="min-h-screen flex items-center justify-center p-4 sm:p-8">
@@ -461,9 +400,15 @@ export const AuthGate: React.FC<AuthGateProps> = ({
 
           <div className="space-y-1.5">
             <div className="flex items-center gap-2 text-[#0066FF] text-xs font-semibold">
-              {isBootstrapAdmin ? <ShieldCheck className="w-4 h-4" /> : <KeyRound className="w-4 h-4" />}
+              {isVerifiedBootstrapAdmin ? (
+                <ShieldCheck className="w-4 h-4" />
+              ) : (
+                <KeyRound className="w-4 h-4" />
+              )}
               <span>
-                {isBootstrapAdmin ? 'Administrador Principal Reconhecido' : 'Ativação de Membro por Convite'}
+                {isVerifiedBootstrapAdmin
+                  ? 'Administrador Principal Reconhecido'
+                  : 'Ativação de Membro por Convite'}
               </span>
             </div>
             <h1 className="text-2xl font-display font-bold text-[#0B1730]">
@@ -474,6 +419,22 @@ export const AuthGate: React.FC<AuthGateProps> = ({
             </p>
           </div>
 
+          {isBootstrapEmail && !authUser.emailVerified && (
+            <div className="p-3.5 rounded-2xl bg-blue-50 border border-blue-200 text-xs text-[#0047CC] space-y-2.5">
+              <p className="leading-relaxed">
+                Para ativar seu perfil de <strong>Administrador Principal</strong> imediatamente sem código de convite, clique abaixo para confirmar sua identidade com Google.
+              </p>
+              <button
+                type="button"
+                disabled={loading}
+                onClick={handleGoogleLogin}
+                className="y2k-glossy-btn px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer"
+              >
+                Entrar com Google (Ativar Admin)
+              </button>
+            </div>
+          )}
+
           {errorMsg && (
             <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700">
               {errorMsg}
@@ -481,7 +442,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
           )}
 
           <form onSubmit={handleCompleteOnboarding} className="space-y-4">
-            {!isBootstrapAdmin && (
+            {!isVerifiedBootstrapAdmin && (
               <div>
                 <label className="block text-xs font-semibold text-[#334155] mb-1.5">
                   Código de Convite VIP
@@ -547,7 +508,11 @@ export const AuthGate: React.FC<AuthGateProps> = ({
               disabled={loading}
               className="y2k-glossy-btn w-full py-3 px-5 rounded-xl text-sm font-semibold cursor-pointer min-h-[44px]"
             >
-              {loading ? 'Configurando perfil...' : isBootstrapAdmin ? 'Ativar Painel e Entrar no Clube' : 'Validar Convite e Entrar'}
+              {loading
+                ? 'Configurando perfil...'
+                : isVerifiedBootstrapAdmin
+                ? 'Ativar Painel e Entrar no Clube'
+                : 'Validar Convite e Entrar'}
             </button>
           </form>
         </div>
@@ -555,7 +520,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
     );
   }
 
-  // State 3: Unauthenticated Entry Gateway (Desktop 2-column split + Mobile stack)
+  // State 2: Unauthenticated Entry Gateway (Desktop 2-column split + Mobile stack)
   return (
     <div className="min-h-screen flex items-center justify-center p-4 sm:p-6 lg:p-10">
       <div className="max-w-5xl w-full grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
@@ -577,7 +542,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                 OS MAIS MAIS
               </h1>
               <p className="mt-2 text-sm text-slate-200 max-w-md leading-relaxed">
-                Clube exclusivo dos anos 2000 em tempo real: feed com fotos, stories, mensagens privadas e conexões selecionadas.
+                Clube exclusivo dos anos 2000 em tempo real: feed com fotos, enquetes, stories, mensagens privadas e conexões selecionadas.
               </p>
             </div>
           </div>
@@ -659,14 +624,24 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                       Esqueci a senha
                     </button>
                   </div>
-                  <input
-                    type="password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Sua senha"
-                    required
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#CBD5E1] bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#0066FF]"
-                  />
+                  <div className="relative">
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Sua senha"
+                      required
+                      className="w-full pl-3.5 pr-11 py-2.5 rounded-xl border border-[#CBD5E1] bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#0066FF]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((v) => !v)}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-lg text-[#64748B] hover:text-[#0B1730] flex items-center justify-center cursor-pointer"
+                      aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
+                    >
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
                 </div>
                 <button
                   type="submit"
@@ -738,23 +713,36 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                   <label className="block text-xs font-semibold text-[#334155] mb-1">
                     Senha (mínimo 6 caracteres)
                   </label>
-                  <input
-                    type="password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Crie uma senha forte"
-                    minLength={6}
-                    required
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#CBD5E1] bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#0066FF]"
-                  />
+                  <div className="relative">
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Crie uma senha forte"
+                      minLength={6}
+                      required
+                      className="w-full pl-3.5 pr-11 py-2.5 rounded-xl border border-[#CBD5E1] bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#0066FF]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((v) => !v)}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-lg text-[#64748B] hover:text-[#0B1730] flex items-center justify-center cursor-pointer"
+                      aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
+                    >
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
                 </div>
                 <button
                   type="submit"
                   disabled={loading}
                   className="y2k-glossy-btn w-full py-3 px-5 rounded-xl text-sm font-semibold cursor-pointer min-h-[44px]"
                 >
-                  {loading ? 'Validando convite...' : 'Criar Conta com Convite'}
+                  {loading ? 'Validando convite...' : 'Criar Conta e Entrar Agora'}
                 </button>
+                <p className="text-[11px] text-[#64748B] text-center">
+                  Entrada liberada na hora com seu código de convite — sem precisar esperar código no e-mail.
+                </p>
               </form>
             )}
           </div>

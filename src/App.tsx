@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged, signOut, User } from 'firebase/auth';
+import { onAuthStateChanged, sendEmailVerification, signInWithPopup, signOut, User } from 'firebase/auth';
 import {
   collection,
   doc,
@@ -20,12 +20,15 @@ import {
   Plus,
   Search,
   ShieldCheck,
+  Sparkles,
   User as UserIcon,
   Users,
 } from 'lucide-react';
-import { auth, db, handleFirestoreError, OperationType } from './firebase';
+import { MotionConfig } from 'motion/react';
+import { auth, db, googleProvider, handleFirestoreError, OperationType } from './firebase';
 import {
   ActiveTab,
+  BOOTSTRAP_ADMIN_EMAIL,
   ClubConfig,
   Conversation,
   Friendship,
@@ -88,9 +91,12 @@ function MainApp() {
     setAuthUser({ ...auth.currentUser } as User);
   };
 
+  const [adminBannerMsg, setAdminBannerMsg] = useState<string | null>(null);
+  const [adminActionBusy, setAdminActionBusy] = useState(false);
+
   // Current user profile & private doc listeners
   useEffect(() => {
-    if (!authReady || !authUser || !authUser.emailVerified) {
+    if (!authReady || !authUser) {
       setProfileLoaded(true);
       return;
     }
@@ -121,7 +127,7 @@ function MainApp() {
       unsubPub();
       unsubPriv();
     };
-  }, [authReady, authUser?.uid, authUser?.emailVerified]);
+  }, [authReady, authUser?.uid]);
 
   // Derived friend & block sets
   const friendUids = useMemo(() => {
@@ -142,12 +148,12 @@ function MainApp() {
 
   // Real-time club data listeners (index-free queries sorted in memory)
   useEffect(() => {
-    if (!authReady || !authUser?.emailVerified || !currentUser || currentUser.status !== 'active') {
+    if (!authReady || !authUser || !currentUser || currentUser.status !== 'active') {
       return;
     }
 
     const uid = currentUser.uid;
-    const isBootstrap = authUser.email === 'carlosgabriel00007@gmail.com';
+    const isBootstrap = authUser.email === BOOTSTRAP_ADMIN_EMAIL && authUser.emailVerified;
 
     // Members
     const membersQ = isBootstrap
@@ -365,7 +371,7 @@ function MainApp() {
   const handleNavigateFromNotification = (item: NotificationItem) => {
     if (item.type === 'message') {
       startChat(item.actorId);
-    } else if (item.type === 'friend_request' || item.type === 'friend_accept') {
+    } else if (item.type === 'friend_request' || item.type === 'friend_accept' || item.type === 'star') {
       openProfile(item.actorId);
     } else {
       setActiveTab('feed');
@@ -373,7 +379,7 @@ function MainApp() {
   };
 
   // Loading Splash
-  if (!authReady || (authUser?.emailVerified && !profileLoaded)) {
+  if (!authReady || (authUser && !profileLoaded)) {
     return (
       <div className="min-h-screen flex items-center justify-center p-6">
         <div className="y2k-chrome-surface rounded-3xl px-8 py-6 flex items-center gap-3">
@@ -384,12 +390,12 @@ function MainApp() {
     );
   }
 
-  // Auth / Verification / Onboarding Gate
-  if (!authUser || !authUser.emailVerified || !currentUser) {
+  // Auth / Onboarding Gate (no blocking on email verification)
+  if (!authUser || !currentUser) {
     return (
       <AuthGate
         authUser={authUser}
-        needsOnboarding={Boolean(authUser && authUser.emailVerified && !currentUser)}
+        needsOnboarding={Boolean(authUser && !currentUser)}
         onOnboardingComplete={() => setActiveTab('feed')}
         onRefreshUser={refreshAuthUser}
       />
@@ -454,6 +460,57 @@ function MainApp() {
     }
   };
 
+  const handleActivateBootstrapAdmin = async () => {
+    if (!authUser || adminActionBusy) return;
+    setAdminActionBusy(true);
+    setAdminBannerMsg(null);
+    try {
+      const batch = writeBatch(db);
+      const now = serverTimestamp();
+      batch.set(
+        doc(db, 'admins', authUser.uid),
+        {
+          uid: authUser.uid,
+          email: authUser.email || BOOTSTRAP_ADMIN_EMAIL,
+          grantedBy: authUser.uid,
+          createdAt: now,
+        },
+        { merge: true }
+      );
+      batch.update(doc(db, 'users_public', authUser.uid), {
+        role: 'admin',
+        updatedAt: now,
+      });
+      batch.set(
+        doc(db, 'club_config', 'main'),
+        {
+          clubName: clubConfig?.clubName || 'OS MAIS MAIS',
+          announcement:
+            clubConfig?.announcement ||
+            'Bem-vindo ao clube privado OS MAIS MAIS. Respeite os membros e aproveite o espaço.',
+          allowMemberPosts: clubConfig?.allowMemberPosts ?? true,
+          updatedByUid: authUser.uid,
+          updatedAt: now,
+        },
+        { merge: true }
+      );
+      await batch.commit();
+      setActiveTab('admin');
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `admins/${authUser.uid}`);
+    } finally {
+      setAdminActionBusy(false);
+    }
+  };
+
+  const canUseAdminPanel = currentUser.role === 'admin' && authUser.emailVerified;
+  const isBootstrapUnverified =
+    authUser.email === BOOTSTRAP_ADMIN_EMAIL && !authUser.emailVerified;
+  const isBootstrapNeedsActivation =
+    authUser.email === BOOTSTRAP_ADMIN_EMAIL &&
+    authUser.emailVerified &&
+    currentUser.role !== 'admin';
+
   return (
     <div className="min-h-screen flex flex-col pb-20 lg:pb-8">
       {/* Top Bar — 3-Zone Contract on Desktop + Compact Mobile Header */}
@@ -507,7 +564,7 @@ function MainApp() {
             >
               Notificações{unreadNotifCount > 0 ? ` (${unreadNotifCount})` : ''}
             </button>
-            {currentUser.role === 'admin' && (
+            {canUseAdminPanel && (
               <button
                 type="button"
                 onClick={() => setActiveTab('admin')}
@@ -534,7 +591,7 @@ function MainApp() {
               )}
             </button>
 
-            {currentUser.role === 'admin' && (
+            {canUseAdminPanel && (
               <button
                 type="button"
                 onClick={() => setActiveTab('admin')}
@@ -596,6 +653,13 @@ function MainApp() {
                 </div>
               </button>
 
+              {currentUser.moodText && (
+                <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#0066FF]/8 border border-[#0066FF]/20 text-xs text-[#0047CC] font-medium">
+                  <Sparkles className="w-3.5 h-3.5 shrink-0 text-[#0066FF]" />
+                  <span className="truncate">{currentUser.moodText}</span>
+                </div>
+              )}
+
               {currentUser.bio && (
                 <p className="text-xs text-[#475569] leading-relaxed line-clamp-3">
                   {currentUser.bio}
@@ -648,7 +712,87 @@ function MainApp() {
         </aside>
 
         {/* Center Main Stage */}
-        <section className="lg:col-span-6 min-w-0">
+        <section className="lg:col-span-6 min-w-0 space-y-4">
+          {isBootstrapUnverified && (
+            <div className="y2k-chrome-surface rounded-2xl p-4 border border-[#0066FF]/30 space-y-2.5">
+              <div className="flex items-center gap-2 text-xs font-bold text-[#0066FF]">
+                <ShieldCheck className="w-4 h-4" />
+                <span>Desbloquear Painel Administrativo</span>
+              </div>
+              <p className="text-xs text-[#334155] leading-relaxed">
+                Você entrou com e-mail e senha sem verificação. Para abrir o Painel Admin com segurança, entre usando o botão Google ou confirme o link de verificação no e-mail.
+              </p>
+              {adminBannerMsg && (
+                <p className="text-xs font-medium text-[#0047CC]">{adminBannerMsg}</p>
+              )}
+              <div className="flex items-center gap-2 flex-wrap">
+                <button
+                  type="button"
+                  disabled={adminActionBusy}
+                  onClick={async () => {
+                    setAdminActionBusy(true);
+                    try {
+                      await signInWithPopup(auth, googleProvider);
+                    } catch {
+                      setAdminBannerMsg('Feche e tente novamente ou use o link de verificação.');
+                    } finally {
+                      setAdminActionBusy(false);
+                    }
+                  }}
+                  className="y2k-glossy-btn px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer"
+                >
+                  Entrar com Google
+                </button>
+                <button
+                  type="button"
+                  disabled={adminActionBusy}
+                  onClick={async () => {
+                    setAdminActionBusy(true);
+                    try {
+                      await sendEmailVerification(authUser);
+                      setAdminBannerMsg('Link de verificação enviado (confira o spam também).');
+                    } catch {
+                      setAdminBannerMsg('Aguarde alguns instantes antes de reenviar.');
+                    } finally {
+                      setAdminActionBusy(false);
+                    }
+                  }}
+                  className="y2k-silver-btn px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer"
+                >
+                  Enviar link no e-mail
+                </button>
+                <button
+                  type="button"
+                  disabled={adminActionBusy}
+                  onClick={async () => {
+                    setAdminActionBusy(true);
+                    await refreshAuthUser();
+                    setAdminActionBusy(false);
+                  }}
+                  className="y2k-silver-btn px-3.5 py-2 rounded-xl text-xs font-semibold cursor-pointer"
+                >
+                  Já confirmei
+                </button>
+              </div>
+            </div>
+          )}
+
+          {isBootstrapNeedsActivation && (
+            <div className="y2k-chrome-surface rounded-2xl p-4 border border-[#0066FF]/30 flex items-center justify-between gap-3 flex-wrap">
+              <div className="text-xs text-[#0B1730]">
+                <strong>Administrador verificado!</strong> Ative agora seu Painel Admin para gerar códigos de convite.
+              </div>
+              <button
+                type="button"
+                disabled={adminActionBusy}
+                onClick={handleActivateBootstrapAdmin}
+                className="y2k-glossy-btn px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer"
+              >
+                {adminActionBusy ? 'Ativando...' : 'Ativar Painel Admin'}
+              </button>
+            </div>
+          )}
+
           {activeTab === 'feed' && (
             <FeedView
               currentUser={currentUser}
@@ -706,7 +850,7 @@ function MainApp() {
             />
           )}
 
-          {activeTab === 'admin' && currentUser.role === 'admin' && (
+          {activeTab === 'admin' && canUseAdminPanel && (
             <AdminPanelView
               currentUser={currentUser}
               members={members}
@@ -759,6 +903,7 @@ function MainApp() {
                       </div>
                       <div className="text-[11px] font-mono text-[#64748B] truncate">
                         @{member.username}
+                        {member.moodText ? ` · ${member.moodText}` : ''}
                       </div>
                     </div>
                   </button>
@@ -881,8 +1026,10 @@ function MainApp() {
 
 export default function App() {
   return (
-    <AppErrorBoundary>
-      <MainApp />
-    </AppErrorBoundary>
+    <MotionConfig reducedMotion="user">
+      <AppErrorBoundary>
+        <MainApp />
+      </AppErrorBoundary>
+    </MotionConfig>
   );
 }

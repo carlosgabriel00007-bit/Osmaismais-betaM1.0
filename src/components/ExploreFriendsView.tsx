@@ -20,7 +20,7 @@ import {
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import { Friendship, UserPublic } from '../types';
 import { getPairId } from '../utils/image';
-import { MemberAvatar } from './Y2KStar';
+import { MemberAvatar, Y2KStar } from './Y2KStar';
 
 interface ExploreFriendsViewProps {
   currentUser: UserPublic;
@@ -40,6 +40,7 @@ export const ExploreFriendsView: React.FC<ExploreFriendsViewProps> = ({
   const [searchTerm, setSearchTerm] = useState('');
   const [subTab, setSubTab] = useState<'search' | 'friends' | 'requests'>('search');
   const [busyUid, setBusyUid] = useState<string | null>(null);
+  const [starredUids, setStarredUids] = useState<Record<string, boolean>>({});
 
   const otherMembers = members.filter((m) => m.uid !== currentUser.uid && m.status === 'active');
 
@@ -136,6 +137,31 @@ export const ExploreFriendsView: React.FC<ExploreFriendsViewProps> = ({
     }
   };
 
+  const handleSendStar = async (target: UserPublic) => {
+    if (starredUids[target.uid] || busyUid === target.uid) return;
+    setBusyUid(target.uid);
+    try {
+      const batch = writeBatch(db);
+      batch.set(doc(collection(db, 'notifications')), {
+        recipientId: target.uid,
+        actorId: currentUser.uid,
+        actorName: currentUser.displayName,
+        actorAvatarUrl: currentUser.avatarUrl,
+        type: 'star',
+        targetId: currentUser.uid,
+        previewText: `${currentUser.displayName} enviou uma Estrela Y2K para você!`,
+        read: false,
+        createdAt: serverTimestamp(),
+      });
+      await batch.commit();
+      setStarredUids((prev) => ({ ...prev, [target.uid]: true }));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, 'notifications');
+    } finally {
+      setBusyUid(null);
+    }
+  };
+
   const handleBlockUser = async (targetUid: string) => {
     if (busyUid) return;
     setBusyUid(targetUid);
@@ -208,7 +234,10 @@ export const ExploreFriendsView: React.FC<ExploreFriendsViewProps> = ({
             <div className="text-sm font-display font-bold text-[#0B1730] group-hover:text-[#0066FF] truncate">
               {member.displayName}
             </div>
-            <div className="text-xs font-mono text-[#64748B] truncate">@{member.username}</div>
+            <div className="text-xs font-mono text-[#64748B] truncate">
+              @{member.username}
+              {member.moodText ? ` · ${member.moodText}` : ''}
+            </div>
             {member.bio && (
               <div className="text-xs text-[#475569] truncate max-w-xs mt-0.5">{member.bio}</div>
             )}
@@ -216,6 +245,20 @@ export const ExploreFriendsView: React.FC<ExploreFriendsViewProps> = ({
         </button>
 
         <div className="flex items-center gap-2 shrink-0 flex-wrap">
+          <button
+            type="button"
+            disabled={isBusy || starredUids[member.uid]}
+            onClick={() => handleSendStar(member)}
+            className={`px-3 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer min-h-[40px] ${
+              starredUids[member.uid]
+                ? 'bg-[#0066FF]/12 text-[#0066FF] border border-[#0066FF]/30'
+                : 'y2k-silver-btn'
+            }`}
+            title="Mandar Estrela Y2K"
+          >
+            <Y2KStar className="w-3.5 h-3.5 text-[#0066FF]" />
+            <span>{starredUids[member.uid] ? 'Estrela enviada' : 'Estrela'}</span>
+          </button>
           {friendship?.status === 'accepted' ? (
             <>
               <button

@@ -8,7 +8,7 @@ export type UserStatus = 'active' | 'suspended';
 export type VisibilityScope = 'club' | 'friends';
 export type StoryBgTheme = 'electric' | 'chrome' | 'midnight' | 'prism';
 export type FriendshipStatus = 'pending' | 'accepted' | 'blocked';
-export type NotificationType = 'like' | 'comment' | 'friend_request' | 'friend_accept' | 'message' | 'system';
+export type NotificationType = 'like' | 'comment' | 'friend_request' | 'friend_accept' | 'message' | 'star' | 'system';
 
 export interface UserPublic {
   uid: string;
@@ -17,6 +17,7 @@ export interface UserPublic {
   bio: string;
   avatarUrl: string;
   coverUrl: string;
+  moodText?: string;
   isPrivate: boolean;
   showFriendsList: boolean;
   allowMessagesFrom: AllowMessagesFrom;
@@ -67,6 +68,9 @@ export interface Post {
   imageUrl: string;
   visibility: VisibilityScope;
   friendUids: string[];
+  pollQuestion?: string;
+  pollOptions?: string[];
+  pollCounts?: number[];
   likesCount: number;
   commentsCount: number;
   createdAt?: Timestamp;

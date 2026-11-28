@@ -26,6 +26,7 @@
         "isPrivate": { "type": "boolean" },
         "showFriendsList": { "type": "boolean" },
         "allowMessagesFrom": { "type": "string", "enum": ["everyone", "friends"] },
+        "moodText": { "type": "string", "maxLength": 60 },
         "role": { "type": "string", "enum": ["member", "admin"] },
         "status": { "type": "string", "enum": ["active", "suspended"] },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -102,12 +103,26 @@
         "imageUrl": { "type": "string", "maxLength": 350000 },
         "visibility": { "type": "string", "enum": ["club", "friends"] },
         "friendUids": { "type": "array" },
+        "pollQuestion": { "type": "string", "maxLength": 140 },
+        "pollOptions": { "type": "array" },
+        "pollCounts": { "type": "array" },
         "likesCount": { "type": "integer" },
         "commentsCount": { "type": "integer" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["authorId", "authorName", "authorUsername", "authorAvatarUrl", "text", "imageUrl", "visibility", "friendUids", "likesCount", "commentsCount", "createdAt", "updatedAt"]
+    },
+    "PollVote": {
+      "title": "PollVote",
+      "description": "User vote on a post poll.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "optionIndex": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "optionIndex", "createdAt"]
     },
     "PostLike": {
       "title": "PostLike",
@@ -219,7 +234,7 @@
         "actorId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "actorName": { "type": "string", "minLength": 1, "maxLength": 50 },
         "actorAvatarUrl": { "type": "string", "maxLength": 350000 },
-        "type": { "type": "string", "enum": ["like", "comment", "friend_request", "friend_accept", "message", "system"] },
+        "type": { "type": "string", "enum": ["like", "comment", "friend_request", "friend_accept", "message", "star", "system"] },
         "targetId": { "type": "string", "maxLength": 260 },
         "previewText": { "type": "string", "maxLength": 140 },
         "read": { "type": "boolean" },
@@ -279,6 +294,10 @@
     "/posts/{postId}/comments/{commentId}": {
       "schema": { "$ref": "#/entities/PostComment" },
       "description": "Comments on a post."
+    },
+    "/posts/{postId}/poll_votes/{userId}": {
+      "schema": { "$ref": "#/entities/PollVote" },
+      "description": "Votes on a post poll."
     },
     "/stories/{storyId}": {
       "schema": { "$ref": "#/entities/Story" },

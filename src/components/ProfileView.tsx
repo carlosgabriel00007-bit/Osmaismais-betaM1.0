@@ -7,16 +7,18 @@ import {
   updateDoc,
   writeBatch,
 } from 'firebase/firestore';
-import { signOut } from 'firebase/auth';
+import { sendEmailVerification, signOut } from 'firebase/auth';
 import {
   Camera,
   Check,
   Edit3,
   Lock,
   LogOut,
+  Mail,
   MessageSquare,
   Shield,
   ShieldCheck,
+  Sparkles,
   UserCheck,
   UserMinus,
   UserPlus,
@@ -90,12 +92,16 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [notifyFriends, setNotifyFriends] = useState(currentUserPrivate?.notifyFriends ?? true);
   const [savingPrivacy, setSavingPrivacy] = useState(false);
   const [privacySavedMsg, setPrivacySavedMsg] = useState<string | null>(null);
+  const [starSent, setStarSent] = useState(false);
+  const [sendingStar, setSendingStar] = useState(false);
+  const [verifyMsg, setVerifyMsg] = useState<string | null>(null);
 
   // Viewed profile's friend count/list (only fetched if viewing another profile and allowed)
   const [viewedFriendsUids, setViewedFriendsUids] = useState<string[]>([]);
 
   useEffect(() => {
     setTab('posts');
+    setStarSent(false);
   }, [profileUid]);
 
   useEffect(() => {
@@ -315,6 +321,31 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     }
   };
 
+  const handleSendStar = async () => {
+    if (isMe || starSent || sendingStar) return;
+    setSendingStar(true);
+    try {
+      const batch = writeBatch(db);
+      batch.set(doc(collection(db, 'notifications')), {
+        recipientId: profileUser.uid,
+        actorId: currentUser.uid,
+        actorName: currentUser.displayName,
+        actorAvatarUrl: currentUser.avatarUrl,
+        type: 'star',
+        targetId: currentUser.uid,
+        previewText: `${currentUser.displayName} enviou uma Estrela Y2K para você!`,
+        read: false,
+        createdAt: serverTimestamp(),
+      });
+      await batch.commit();
+      setStarSent(true);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, 'notifications');
+    } finally {
+      setSendingStar(false);
+    }
+  };
+
   const myFriendsList = members.filter((m) => viewedFriendsUids.includes(m.uid));
 
   return (
@@ -366,6 +397,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   @{profileUser.username}
                   {profileUser.isPrivate ? ' · Perfil Privado' : ' · Perfil do Clube'}
                 </p>
+                {profileUser.moodText && (
+                  <div className="mt-1 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[#0066FF]/10 text-[#0047CC] text-xs font-medium">
+                    <Sparkles className="w-3.5 h-3.5 text-[#0066FF]" />
+                    <span>{profileUser.moodText}</span>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -433,6 +470,19 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       Mensagem
                     </button>
                   )}
+                  <button
+                    type="button"
+                    disabled={starSent || sendingStar}
+                    onClick={handleSendStar}
+                    className={`px-4 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-2 cursor-pointer min-h-[42px] ${
+                      starSent
+                        ? 'bg-[#0066FF]/12 text-[#0066FF] border border-[#0066FF]/30'
+                        : 'y2k-silver-btn'
+                    }`}
+                  >
+                    <Y2KStar className="w-4 h-4 text-[#0066FF]" />
+                    <span>{starSent ? 'Estrela Enviada!' : 'Mandar Estrela'}</span>
+                  </button>
                 </>
               )}
             </div>
@@ -660,6 +710,34 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               ))}
             </div>
           </div>
+
+          {auth.currentUser && !auth.currentUser.emailVerified && (
+            <div className="pt-3 border-t border-[#E2E8F0] space-y-2.5">
+              <div className="flex items-center gap-2 text-xs font-bold text-[#0B1730]">
+                <Mail className="w-4 h-4 text-[#0066FF]" />
+                <span>Verificação de E-mail (Opcional)</span>
+              </div>
+              <p className="text-xs text-[#64748B]">
+                Seu acesso ao clube já está liberado. Se quiser, você pode enviar um link de confirmação para {auth.currentUser.email}.
+              </p>
+              {verifyMsg && <p className="text-xs font-medium text-[#0047CC]">{verifyMsg}</p>}
+              <button
+                type="button"
+                onClick={async () => {
+                  if (!auth.currentUser) return;
+                  try {
+                    await sendEmailVerification(auth.currentUser);
+                    setVerifyMsg('Link de verificação enviado (confira também a pasta de spam).');
+                  } catch {
+                    setVerifyMsg('Aguarde alguns minutos antes de tentar enviar novamente.');
+                  }
+                }}
+                className="y2k-silver-btn px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer"
+              >
+                Enviar link de verificação
+              </button>
+            </div>
+          )}
 
           <button
             type="submit"
